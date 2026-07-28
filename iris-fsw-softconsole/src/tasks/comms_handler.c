@@ -259,6 +259,14 @@ int ccsds_extract_packet(const uint8_t *buf, size_t buf_len, ccsds_packet_t *out
 uint8_t buf_Rx0[1024];
 ccsds_packet_t extracted_packet;
 
+/* Bug fix #4: leftover bytes from a partial packet at the end of a snapshot
+ * are preserved here and prepended to the next read. */
+static uint8_t rx_leftover[512];
+static size_t  rx_leftover_len = 0;
+
+/* Combined buffer: leftover + new bytes. Sized to hold the max of both. */
+static uint8_t rx_combined[1024 + 512];
+
 int create_cfdp_nack_payload(uint8_t *out_data, uint32_t start, uint32_t end) {
     out_data[0] = 0x20; 
     out_data[1] = 0x09; // 1 (code) + 4 (start) + 4 (end)
@@ -302,19 +310,19 @@ uint8_t check_if_cfdp_ack_needed(uint8_t *packet) {
 }
 
 void commsReceiverTask() {
-  uint32_t ulNumRecvBytes;
-	uint8_t ucUARTByte;
-	BaseType_t xResult;
-	volatile uint8_t *my_buffer = uart0buffer;
-	volatile size_t *uxUnreadBytes = &uxUART0UnreadBytes;
+  volatile uint8_t *my_buffer = uart0buffer;
+  volatile size_t *uxUnreadBytes = &uxUART0UnreadBytes;
+  size_t uxBytesRead;
 
-	size_t uxBytesRead;
   vTaskDelay(500);
   printToTerminal("COMMS Receiver task started.\n");
+
   for (;;) {
-    //        i = MSS_UART_get_rx(&g_mss_uart0, buf_Rx0, 32);
-		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    /* Block until the ISR wakes us */
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
     while (*uxUnreadBytes > 0) {
+      /* --- Critical section: atomically snapshot the shared buffer --- */
       taskENTER_CRITICAL();
       {
         memcpy(buf_Rx0, my_buffer, *uxUnreadBytes);
@@ -323,42 +331,82 @@ void commsReceiverTask() {
       }
       taskEXIT_CRITICAL();
 
+      /* Bug fix #4: prepend any leftover bytes from the previous iteration
+       * so that packets split across two ISR wakeups are not dropped. */
+      size_t total;
+      uint8_t *parse_buf;
+
+      if (rx_leftover_len > 0) {
+        /* Combine leftover + new bytes into rx_combined */
+        total = rx_leftover_len + uxBytesRead;
+        if (total > sizeof(rx_combined)) {
+          /* Overflow guard: discard leftover to avoid corruption */
+          rx_leftover_len = 0;
+          total = uxBytesRead;
+          parse_buf = buf_Rx0;
+        } else {
+          memcpy(rx_combined, rx_leftover, rx_leftover_len);
+          memcpy(rx_combined + rx_leftover_len, buf_Rx0, uxBytesRead);
+          parse_buf = rx_combined;
+        }
+      } else {
+        total = uxBytesRead;
+        parse_buf = buf_Rx0;
+      }
+
       size_t processed = 0;
-      while (processed < uxBytesRead) {
-        if (ccsds_extract_packet(&buf_Rx0[processed],
-                                 uxBytesRead - processed,
+      while (processed < total) {
+        if (ccsds_extract_packet(&parse_buf[processed],
+                                 total - processed,
                                  &extracted_packet)) {
 
-          uint8_t ack_type = check_if_cfdp_ack_needed(&buf_Rx0[processed]);
+          uint8_t ack_type = check_if_cfdp_ack_needed(&parse_buf[processed]);
 
           if (ack_type != 0) {
-            // 2. Prepare the ACK packet
-            // Assuming you have a way to allocate or use a static radioPacket_t
             radioPacket_t* ack_pkt = pvPortMalloc(sizeof(radioPacket_t));
             if (ack_pkt != NULL) {
-              ack_pkt->type = 0x2400;  // Your CFDP Type ID for Directives
-
-              // 3. Generate only the 7-byte CFDP PDU
+              ack_pkt->type = 0x2400;
               ack_pkt->len = create_cfdp_ack_payload(ack_pkt->data, ack_type);
-
-              // 4. Send to the TX queue so the satellite replies
               xQueueSendToBack(commsTxQueue, &ack_pkt, 0);
             }
           }
-          // Full packet extracted
+
+          /* Bug fix #5: clamp payload copy to the size of rxPacket.data
+           * to prevent a buffer overflow on large CCSDS payloads. */
           static radioPacket_t rxPacket;
-          rxPacket.type = extracted_packet.apid;  // using APID as type
-          rxPacket.len = extracted_packet.data_len + 1;
+          rxPacket.type  = extracted_packet.apid;
           rxPacket.index = extracted_packet.seq_count;
-          memcpy(rxPacket.data, &buf_Rx0[processed + CCSDS_PRIMARY_HDR_LEN], rxPacket.len);
+
+          size_t copy_len = (size_t)(extracted_packet.data_len + 1);
+          if (copy_len > sizeof(rxPacket.data)) {
+            copy_len = sizeof(rxPacket.data);
+          }
+          rxPacket.len = (uint8_t)copy_len;
+          memcpy(rxPacket.data,
+                 &parse_buf[processed + CCSDS_PRIMARY_HDR_LEN],
+                 copy_len);
 
           xQueueSendToBack(commsRxQueue, &rxPacket, portMAX_DELAY);
 
           processed += extracted_packet.total_len;
         } else {
-          // No more full packets
+          /* Incomplete packet — save the remaining bytes as leftover so they
+           * are prepended to the next batch instead of being discarded. */
+          size_t remaining = total - processed;
+          if (remaining > sizeof(rx_leftover)) {
+            /* Leftover is too large to save; discard to avoid corruption */
+            rx_leftover_len = 0;
+          } else {
+            memcpy(rx_leftover, &parse_buf[processed], remaining);
+            rx_leftover_len = remaining;
+          }
           break;
         }
+      }
+
+      /* If we consumed everything cleanly, clear the leftover state */
+      if (processed == total) {
+        rx_leftover_len = 0;
       }
     }
   }

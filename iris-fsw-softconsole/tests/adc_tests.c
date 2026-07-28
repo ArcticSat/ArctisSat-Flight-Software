@@ -14,6 +14,8 @@
 
 void vTestADC(void * pvParams){
 
+    initADC();
+
     double temp =0;
 
     while(1){
@@ -21,7 +23,7 @@ void vTestADC(void * pvParams){
         //Get the board temp.Manually compare to external thermometer....
         temp = getBoardTemp();
 
-        vTaskDelay(pdMS_TO_TICKS(5));
+        vTaskDelay(pdMS_TO_TICKS(100));
 
     }
 }

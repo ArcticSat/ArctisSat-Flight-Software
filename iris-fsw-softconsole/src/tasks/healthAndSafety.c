@@ -29,14 +29,14 @@ void vHealthAndSafety() {
   uint8_t loopCount = 0;
   printToTerminal("Health and Safety Task started.\n");
   for (;;) {
+    /* Process any pending errors from the error queue */
     handleErrors();
-//    loopCount++;
-    size_t freeHeapBytes = xPortGetFreeHeapSize();
-    if (loopCount == 100) {
-      syncFiles();
-      loopCount = 0;
-    }
 
+    /* Bug fix: loopCount was never incremented (increment was commented out).
+     * Moved increment to end of loop so all periodic checks fire correctly. */
+
+    /* Every 1000 ms (loopCount % 10 == 0, period = 100 ms * 10): send subsystem
+     * status packet to ground */
     if (loopCount % 10 == 0) {
       buf[0] = powerStatus;
       buf[1] = adcsStatus;
@@ -44,19 +44,25 @@ void vHealthAndSafety() {
       sendRawData((uint8_t *)buf, 0x8, 3);
     }
 
+    /* Every 5000 ms: print stack high-water marks for all monitored tasks */
     if (loopCount == 50) {
       for (int i = 0; i < MAX_MONITORED_TASKS; i++) {
-        // print stack high water mark for each monitored task
         if (monitoredTasks[i] != NULL) {
           UBaseType_t highWaterMark = uxTaskGetStackHighWaterMark(monitoredTasks[i]);
-
-          volatile uint8_t j = 0;
-          snprintf(buf, 32, "Task %d High Water Mark: %lu\n", i,
+          snprintf(buf, 32, "Task %d HWM: %lu\n", i,
                    (unsigned long)highWaterMark);
           printToTerminal(buf);
         }
       }
     }
+
+    /* Every 10000 ms: sync telemetry files to flash */
+    if (loopCount >= 100) {
+      syncFiles();
+      loopCount = 0;
+    }
+
+    /* Service the hardware watchdog — must happen every loop iteration */
     service_WD();
     vTaskDelay(100);
     loopCount++;
@@ -97,11 +103,11 @@ void handleADCSError(errorType_t errorType) {
     case ERR_ADCS_LOST:
       printToTerminal("ADCS COMMS LOST\n");
       adcsStatus = 0;
+      break;  /* Bug fix: missing break caused fall-through into RESTORED case */
     case WARN_ADCS_COMMS_RESTORED:
       printToTerminal("ADCS COMMS RESTORED\n");
       adcsStatus = 1;
       break;
-    // Handle other ADCS errors similarly
     default:
       printToTerminal("Unknown ADCS Error Type!\n");
       break;

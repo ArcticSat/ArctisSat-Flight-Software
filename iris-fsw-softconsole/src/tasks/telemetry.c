@@ -164,9 +164,11 @@ void commitTelemToFile()
 
         if (telemFile->cfg == NULL)
         {
-            // file not open?
+            /* File not open — free the packet and skip the write */
             printToTerminal("Error: Telemetry file not open, dropping packet.\n");
             vPortFree(pkt);
+            return;  /* Bug fix: was missing return, fell through into file ops
+                      * on a NULL file handle which would crash */
         }
 
         fs_file_seek(telemFile, 0, LFS_SEEK_END);
@@ -295,19 +297,15 @@ void printMsg(char *msg)
 
 int printf(const char *fmt, ...)
 {
-    // Based on stuff in this thread:https://electronics.stackexchange.com/questions/206113/how-do-i-use-the-printf-function-on-stm32
     char str[256];
 
     va_list argp;
     va_start(argp, fmt);
+    vsnprintf(str, sizeof(str) - 1, fmt, argp);
+    va_end(argp);  /* Bug fix: va_end was after the return, so it was never called */
 
-    vsnprintf(str, 255, fmt, argp);
     printToTerminal(str);
-
     return 0;
-
-    va_end(argp);
-    return (strlen(str) > 255 ? 255 : strlen(str));
 }
 
 int is_csp_up()

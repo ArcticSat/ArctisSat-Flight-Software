@@ -155,18 +155,19 @@ void vCSP_Server(void *pvParameters) {
 			switch(dest_port){
 			    case 5: {
                     sendRawData((char*)packet->data, 0x01, packet->length);
-                    // unpack_2_floats(packet->data, &msbVoltage, &msbCurrent);
-
+                    /* csp_service_handler is NOT called here, so we must free
+                     * the packet ourselves. */
+                    csp_buffer_free(packet);
                 break;
                 }
 
 				default:{
-						csp_service_handler(conn,packet);
+						/* csp_service_handler frees the packet internally —
+						 * do NOT call csp_buffer_free after this. */
+						csp_service_handler(conn, packet);
 						break;
 					}
-				} // case CSP_TELEM_PORT
-				//Should buffer free be here? Example doesn't call this after csp_service handler.
-                csp_buffer_free(packet);
+				}
 				csp_close(conn);
 		} else {
 		    powerPingCount++;

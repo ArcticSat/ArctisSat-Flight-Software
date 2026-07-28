@@ -134,13 +134,27 @@ static void prvUARTRxNotificationHandler( mss_uart_instance_t *pxUART )
 {
 	portBASE_TYPE xHigherPriorityTaskWoken = pdFALSE;
 	TaskHandle_t xTaskToNotify = xUART0RxTaskToNotify;
-	volatile uint8_t *target_buffer = uart0buffer ;
+	volatile uint8_t *target_buffer = uart0buffer;
 
 	size_t uxNumBytesRecvd;
-	volatile size_t *uxUnreadBytes = &uxUART0UnreadBytes ;
+	volatile size_t *uxUnreadBytes = &uxUART0UnreadBytes;
 
-	/* Read the UART's FIFO */
-	uxNumBytesRecvd = MSS_UART_get_rx(pxUART, target_buffer + *uxUnreadBytes, sizeof(target_buffer));
+	/* Bug fix #2: guard against writing past the end of uart0buffer */
+	size_t available = sizeof(uart0buffer) - *uxUnreadBytes;
+	if (available == 0)
+	{
+		/* Buffer is full — drain the FIFO to prevent hardware overrun,
+		 * but discard the data since we have nowhere to put it. */
+		uint8_t discard;
+		while (MSS_UART_get_rx(pxUART, &discard, 1)) {}
+		return;
+	}
+
+	/* Bug fix #1: pass the actual remaining space (sizeof(uart0buffer) - offset)
+	 * instead of sizeof(pointer) which would only ever be 4 bytes. */
+	uxNumBytesRecvd = MSS_UART_get_rx(pxUART,
+	                                   target_buffer + *uxUnreadBytes,
+	                                   available);
 	if( uxNumBytesRecvd )
 	{
 		/* Increment the number of unread bytes available */
@@ -149,11 +163,10 @@ static void prvUARTRxNotificationHandler( mss_uart_instance_t *pxUART )
 		/* Notify the receiving task */
 		if( xTaskToNotify != NULL ) {
 		    vTaskNotifyGiveFromISR(xTaskToNotify, &xHigherPriorityTaskWoken);
-//		    portYIELD_FROM_ISR( xHigherPriorityTaskWoken );
+		    /* Bug fix #6: yield immediately so the receiver task can drain the
+		     * buffer before more bytes arrive, reducing overflow risk. */
+		    portYIELD_FROM_ISR( xHigherPriorityTaskWoken );
 		}
-
-		/* portEND_SWITCHING_ISR() or portYIELD_FROM_ISR() can be used here. */
-//		portYIELD_FROM_ISR( xHigherPriorityTaskWoken );
 	}
 }
 
