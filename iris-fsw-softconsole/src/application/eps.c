@@ -46,15 +46,47 @@ void HandlePowerCommand(telemetryPacket_t * cmd_pkt)
 			CAN_transmit_message(&cmd);
 			break;
 		}
-		case POWER_GET_BATTERY_SOC_CMD:{ // Read solar current command
+		case POWER_GET_MASTER_CURRENT_CMD:{
+			cmd.dlc = 1;
+			cmd.data[0] = POWER_GET_MASTER_CURRENT_CMD;
+			CAN_transmit_message(&cmd);
+			break;
+		}
+		case POWER_GET_BATTERY_SOC_CMD:{
 			cmd.dlc = 1;
 			cmd.data[0] = POWER_GET_BATTERY_SOC_CMD;
 			CAN_transmit_message(&cmd);
 			break;
 		}
-		case POWER_GET_SA_CHARGE_STATE_CMD:{ // Read solar current command
+		case POWER_GET_BATTERY_STATE_CMD:{
+			cmd.dlc = 1;
+			cmd.data[0] = POWER_GET_BATTERY_STATE_CMD;
+			CAN_transmit_message(&cmd);
+			break;
+		}
+		case POWER_GET_SA_CHARGE_STATE_CMD:{
 			cmd.dlc = 1;
 			cmd.data[0] = POWER_GET_SA_CHARGE_STATE_CMD;
+			CAN_transmit_message(&cmd);
+			break;
+		}
+		case POWER_GET_POW_MODE_STATE_CMD:{
+			cmd.dlc = 1;
+			cmd.data[0] = POWER_GET_POW_MODE_STATE_CMD;
+			CAN_transmit_message(&cmd);
+			break;
+		}
+		case POWER_GET_SOLAR_PANEL_DATA_CMD:{
+			cmd.dlc = 2;
+			cmd.data[0] = POWER_GET_SOLAR_PANEL_DATA_CMD;
+			cmd.data[1] = cmd_pkt->data[0];
+			CAN_transmit_message(&cmd);
+			break;
+		}
+		case POWER_GET_CCLSM_DATA_CMD:{
+			cmd.dlc = 2;
+			cmd.data[0] = POWER_GET_CCLSM_DATA_CMD;
+			cmd.data[1] = cmd_pkt->data[0];
 			CAN_transmit_message(&cmd);
 			break;
 		}

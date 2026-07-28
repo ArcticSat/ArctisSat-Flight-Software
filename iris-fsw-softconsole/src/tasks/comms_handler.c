@@ -46,6 +46,8 @@
 #include "application/CCSDS.h"
 #include "application/adcs.h"
 #include "application/application.h"
+#include "application/cdh.h"
+#include "application/eps.h"
 #include "drivers/protocol/uart.h"
 #include "tasks/csp_server.h"
 #include "tasks/telemetry.h"
@@ -53,15 +55,32 @@
 //------------------------------------------------------------------------------
 // APID ASSIGNMENTS  (11-bit, 0x000–0x7FF)
 //
-//  Ground assigns APIDs to each logical data stream.  The CDH uses a small
-//  set of well-known APIDs for uplink commands and downlink telemetry.
+//  One APID per subsystem.  The specific telemetry or command type is encoded
+//  in the first byte of the data field (the "secondary header" / telem_id),
+//  matching the existing telemetryPacket_t layout used throughout the firmware.
+//
+//  Downlink TM APIDs (spacecraft → ground):
+//    APID identifies the source subsystem; telem_id in data[0] identifies
+//    the specific measurement or report type.
+//
+//  Uplink TC APIDs (ground → spacecraft):
+//    Kept separate from TM APIDs to avoid ambiguity on the receive path.
+//    telem_id in data[0] identifies the specific command.
 //------------------------------------------------------------------------------
-#define APID_CDH_DEBUG      0x069   /* Debug / terminal strings (downlink)   */
-#define APID_CDH_TELEM      0x010   /* Generic CDH telemetry (downlink)      */
-#define APID_ADCS_TELEM     0x020   /* ADCS sensor data (downlink)           */
-#define APID_POWER_TELEM    0x030   /* EPS telemetry (downlink)              */
-#define APID_PAYLOAD_DATA   0x07FD  /* Payload file data (downlink)          */
-#define APID_UPLINK_CMD     0x100   /* Ground-to-CDH command stream (uplink) */
+
+/* ── Downlink TM APIDs (spacecraft → ground) ── */
+#define APID_CDH_DEBUG      0x069   /* Debug / terminal strings (no secondary header) */
+#define APID_CDH_TELEM      0x010   /* All CDH telemetry; telem_id in data[0]         */
+#define APID_ADCS_TELEM     0x020   /* All ADCS telemetry; telem_id in data[0]        */
+#define APID_POWER_TELEM    0x030   /* All EPS telemetry; telem_id in data[0]         */
+#define APID_PAYLOAD_DATA   0x040   /* All payload data; telem_id in data[0]          */
+
+/* ── Uplink TC APIDs (ground → spacecraft) ── */
+#define APID_UPLINK_CMD         0x100   /* Legacy generic CDH command stream          */
+#define APID_UPLINK_CDH_CMD     0x110   /* CDH telecommands; telem_id in data[0]      */
+#define APID_UPLINK_ADCS_CMD    0x120   /* ADCS telecommands; telem_id in data[0]     */
+#define APID_UPLINK_POWER_CMD   0x130   /* EPS telecommands; telem_id in data[0]      */
+#define APID_UPLINK_PAYLOAD_CMD 0x140   /* Payload telecommands; telem_id in data[0]  */
 
 //------------------------------------------------------------------------------
 // CCSDS SECONDARY HEADER — CDH Command Secondary Header
@@ -72,7 +91,7 @@
 //------------------------------------------------------------------------------
 #define CMD_FUNC_CODE_OFFSET  0   /* Byte offset of function code in data field */
 
-/* Function codes for APID_UPLINK_CMD packets */
+/* Function codes for APID_UPLINK_CMD (legacy generic) packets */
 #define CMD_DUMP_TELEM        0x05
 #define CMD_SET_TIME          0x10
 #define CMD_RESET             0xFF
@@ -286,24 +305,29 @@ void commsHandlerTask(void *pvParameters) {
         if (xQueueReceive(commsRxQueue, &rx_pkt, portMAX_DELAY) != pdTRUE)
             continue;
 
+        /* Build a telemetryPacket_t view over the raw radioPacket_t data so
+         * the existing subsystem handlers (HandlePowerCommand, etc.) can be
+         * called directly without copying. */
+        telemetryPacket_t cmd_pkt;
+        cmd_pkt.telem_id = (rx_pkt.len >= 1) ? rx_pkt.data[0] : 0;
+        cmd_pkt.length   = (rx_pkt.len >= 2) ? (uint8_t)(rx_pkt.len - 1) : 0;
+        cmd_pkt.data     = (rx_pkt.len >= 2) ? &rx_pkt.data[1] : NULL;
+
         switch (rx_pkt.type) {
 
             case APID_UPLINK_CMD: {
-                /* Ground command — first byte is the function code */
+                /* Generic CDH / legacy function codes */
                 if (rx_pkt.len < 1) break;
                 uint8_t func_code = rx_pkt.data[CMD_FUNC_CODE_OFFSET];
                 switch (func_code) {
                     case CMD_DUMP_TELEM:
                         telemReadFlag = 1;
-                        printToTerminal("CMD: Dump telemetry\n");
                         break;
                     case CMD_SET_TIME:
-                        /* TODO: parse time from data[1..] and call ds1393_set_time() */
-                        printToTerminal("CMD: Set time (not yet implemented)\n");
+                        handleCdhImmediateCommand(&cmd_pkt, NULL);
                         break;
                     case CMD_RESET:
-                        /* TODO: trigger a controlled system reset */
-                        printToTerminal("CMD: System reset (not yet implemented)\n");
+                        handleCdhImmediateCommand(&cmd_pkt, NULL);
                         break;
                     default:
                         printToTerminal("CMD: Unknown function code\n");
@@ -312,14 +336,49 @@ void commsHandlerTask(void *pvParameters) {
                 break;
             }
 
+            /* Power TC uplink — routed to HandlePowerCommand */
+            case APID_UPLINK_POWER_CMD: {
+                if (rx_pkt.len < 1) break;
+                if (cmd_pkt.telem_id < POWER_COMMANDS_END)
+                    HandlePowerCommand(&cmd_pkt);
+                break;
+            }
+
+            /* ADCS TC uplink — routed to HandleAdcsCommand */
+            case APID_UPLINK_ADCS_CMD: {
+                if (rx_pkt.len < 1) break;
+                if (cmd_pkt.telem_id >= ADCS_INIT_CMD &&
+                    cmd_pkt.telem_id < ADCS_COMMANDS_END)
+                    HandleAdcsCommand(cmd_pkt.telem_id);
+                break;
+            }
+
+            /* CDH TC uplink — routed to handleCdhImmediateCommand, except
+             * CDH_SCHEDULE_TTT_CMD which is implemented in HandleCdhCommand()
+             * (not handleCdhImmediateCommand()). Previously this always
+             * called handleCdhImmediateCommand() regardless of which
+             * function actually implemented the given telem_id, so
+             * CDH_SCHEDULE_TTT_CMD silently fell into
+             * handleCdhImmediateCommand()'s default case and did nothing --
+             * the ground-commanded TTT scheduling path never worked. */
+            case APID_UPLINK_CDH_CMD: {
+                if (rx_pkt.len < 1) break;
+                if (cmd_pkt.telem_id == CDH_SCHEDULE_TTT_CMD) {
+                    HandleCdhCommand(&cmd_pkt);
+                } else if (cmd_pkt.telem_id > CDH_SCHEDULE_TTT_CMD &&
+                           cmd_pkt.telem_id < CDH_COMMANDS_END) {
+                    handleCdhImmediateCommand(&cmd_pkt, NULL);
+                }
+                break;
+            }
+
+
             case APID_PAYLOAD_DATA: {
-                /* Payload file data — log to ADCS telem file for now */
                 logADCSTelem((char *)rx_pkt.data, rx_pkt.len);
                 break;
             }
 
             default:
-                /* Unknown APID — silently discard */
                 break;
         }
     }
@@ -349,14 +408,16 @@ void commsTransmitterTask(void *pvParameters) {
         if (xQueueReceive(commsTxQueue, &pkt, portMAX_DELAY) != pdTRUE)
             continue;
 
-        /* Map the internal message type to a CCSDS APID */
+        /* Map the internal message type to the subsystem downlink TM APID.
+         * The specific data type is encoded in data[0] (telem_id / secondary
+         * header) and is already present in the radioPacket_t payload. */
         uint16_t apid;
         switch (pkt->type) {
-            case MSG_TYPE_DEBUG_STRING:     apid = APID_CDH_DEBUG;    break;
-            case MSG_TYPE_TELEMETRY:        apid = APID_CDH_TELEM;    break;
-            case MSG_TYPE_POWER_MSB_DATA:   apid = APID_POWER_TELEM;  break;
-            case MSG_TYPE_POWER_CCLSM_DATA: apid = APID_POWER_TELEM;  break;
-            default:                        apid = APID_CDH_TELEM;    break;
+            case MSG_TYPE_DEBUG_STRING:     apid = APID_CDH_DEBUG;   break;
+            case MSG_TYPE_TELEMETRY:        apid = APID_CDH_TELEM;   break;
+            case MSG_TYPE_POWER_MSB_DATA:   apid = APID_POWER_TELEM; break;
+            case MSG_TYPE_POWER_CCLSM_DATA: apid = APID_POWER_TELEM; break;
+            default:                        apid = APID_CDH_TELEM;   break;
         }
 
         /* Build a CCSDS TM Space Packet using the shared CCSDS library */

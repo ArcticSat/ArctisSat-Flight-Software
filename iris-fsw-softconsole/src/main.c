@@ -159,25 +159,49 @@ static void create_task(TaskFunction_t fn,
 }
 
 //------------------------------------------------------------------------------
+// QUEUE DEPTHS
+//------------------------------------------------------------------------------
+#define QLEN_TX_QUEUE        5
+#define QLEN_COMMS_TX        10
+#define QLEN_COMMS_RX        10
+#define QLEN_TELEMETRY       5
+#define QLEN_TASK            3
+#define QLEN_ERROR           5
+
+//------------------------------------------------------------------------------
 // QUEUE INITIALISATION
 //------------------------------------------------------------------------------
+
+typedef struct {
+    QueueHandle_t *handle;
+    UBaseType_t    length;
+    UBaseType_t    itemSize;
+    const char    *name;
+} QueueDef_t;
+
+static const QueueDef_t k_queues[] = {
+    { &txQueue,        QLEN_TX_QUEUE,  sizeof(satPacket)            , "txQueue"       },
+    { &commsTxQueue,   QLEN_COMMS_TX,  sizeof(radioPacket_t *)       , "commsTxQueue"  },
+    { &commsRxQueue,   QLEN_COMMS_RX,  sizeof(radioPacket_t)         , "commsRxQueue"  },
+    { &telemetryQueue, QLEN_TELEMETRY, sizeof(mytelemetryPacket_t *) , "telemetryQueue"},
+    { &taskQueue,      QLEN_TASK,      sizeof(timeTaggedTask_t)      , "taskQueue"     },
+    { &errorQueue,     QLEN_ERROR,     sizeof(caughtError_t)         , "errorQueue"    },
+};
+
+#define NUM_QUEUES (sizeof(k_queues) / sizeof(k_queues[0]))
 
 static void prvInitQueues(void) {
     printToTerminal("\n--- Queue init ---\n");
 
-    txQueue       = xQueueCreate(5,  sizeof(satPacket));
-    commsTxQueue  = xQueueCreate(10, sizeof(radioPacket_t *));
-    commsRxQueue  = xQueueCreate(10, sizeof(radioPacket_t));
-    telemetryQueue = xQueueCreate(5, sizeof(mytelemetryPacket_t *));
-    taskQueue     = xQueueCreate(3,  sizeof(timeTaggedTask_t));
-    errorQueue    = xQueueCreate(5,  sizeof(caughtError_t));
-
-    /* Verify every queue was created successfully */
-    if (!txQueue || !commsTxQueue || !commsRxQueue ||
-        !telemetryQueue || !taskQueue || !errorQueue) {
-        /* Cannot recover — spin and let watchdog reset */
-        printToTerminal("FATAL: Queue creation failed!\n");
-        for (;;);
+    for (size_t i = 0; i < NUM_QUEUES; i++) {
+        *k_queues[i].handle = xQueueCreate(k_queues[i].length,
+                                           k_queues[i].itemSize);
+        if (*k_queues[i].handle == NULL) {
+            printToTerminal("FATAL: Queue creation failed: ");
+            printToTerminal(k_queues[i].name);
+            printToTerminal("\n");
+            for (;;);
+        }
     }
 
     printToTerminal("Queues OK.\n");

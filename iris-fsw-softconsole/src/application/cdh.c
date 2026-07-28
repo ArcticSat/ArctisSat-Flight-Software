@@ -9,6 +9,7 @@
 // INCLUDES
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
 #include "application/cdh.h"
+#include "application/application.h"
 #include "main.h"
 #include "tasks/fw_update_mgr.h"
 #include "drivers/filesystem_driver.h"
@@ -21,6 +22,7 @@
 #include "tasks/scheduler.h"
 #include "application/memory_manager.h"
 #include "drivers/device/watchdog.h"
+
 
 #include "task.h"
 #include "version.h"
@@ -52,15 +54,39 @@ void HandleCdhCommand(telemetryPacket_t * cmd_pkt)
 {
 	switch(cmd_pkt->telem_id){
     	case CDH_SCHEDULE_TTT_CMD:{
-            uint8_t taskCode = cmd_pkt->data[0];
-            uint8_t parameter = cmd_pkt->data[1];
-//            Calendar_t * timeTag = (Calendar_t*) (cmd_pkt->data[2]);
-//            schedule_task_with_param(taskCode, parameter, *timeTag);
-            Calendar_t timeTag = {0};
-            memcpy(&timeTag,&cmd_pkt->data[2],sizeof(Calendar_t));
-            schedule_task_with_param(taskCode, &parameter, timeTag);
+            // Wire format (2026-07-28, Brendan):
+            //   data[0]                       : TaskId_t taskId to schedule.
+            //   data[1]                       : unused/reserved (was the old
+            //                                    scheduler.c "parameter" byte
+            //                                    -- the new MRAM-backed TTT
+            //                                    mechanism in application.c
+            //                                    only dispatches by TaskId_t,
+            //                                    it does not carry a generic
+            //                                    parameter).
+            //   data[2 .. 2+sizeof(Calendar_t)): Calendar_t executionTime.
+            //   next 4 bytes                  : uint32_t period (seconds,
+            //                                    0 if one-shot).
+            //   next 1 byte                   : uint8_t isRecurring (0/1).
+            //
+            // NOTE: This is a breaking change to the previous
+            // CDH_SCHEDULE_TTT_CMD payload layout -- ground station command
+            // scripts must be updated to append the period/isRecurring
+            // fields. Previously this command routed to the separate
+            // in-memory-only tasks/scheduler.c priority-queue mechanism
+            // (schedule_task_with_param()); it now routes to the MRAM
+            // -persisted TTT schedule in application.c via
+            // scheduleTimeTaggedTask(), which survives reboots.
+            timeTaggedTask_t newTask = {0};
+            newTask.taskId = (TaskId_t)cmd_pkt->data[0];
+            memcpy(&newTask.executionTime, &cmd_pkt->data[2], sizeof(Calendar_t));
+            memcpy(&newTask.period, &cmd_pkt->data[2 + sizeof(Calendar_t)], sizeof(uint32_t));
+            newTask.isRecurring = cmd_pkt->data[2 + sizeof(Calendar_t) + sizeof(uint32_t)];
+            newTask.valid = 1;
+
+            scheduleTimeTaggedTask(&newTask);
             break;
         }
+
 		case CDH_GET_SPACECRAFT_STATUS_CMD:{
 			// Get deployment state
 			int result;

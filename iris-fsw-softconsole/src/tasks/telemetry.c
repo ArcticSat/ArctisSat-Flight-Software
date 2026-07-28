@@ -57,7 +57,8 @@
 static int fileSystemReady = 0;
 
 /* Array of open file handles — indexed to match the files[] array in telemetry.h */
-lfs_file_t *files[6];
+lfs_file_t *files[5];
+
 
 /* Telemetry read state */
 int telemReadFlag = 0;
@@ -134,11 +135,12 @@ void openFiles(void)
                                : "Generic file... OK\n");
     files[4] = &genericFile;
 
-    status = fs_file_open(&timeTaggedTaskFile, "timeTaggedTasks.dat",
-                          LFS_O_RDWR | LFS_O_CREAT | LFS_O_APPEND);
-    printToTerminal(status < 0 ? "Error opening time tagged tasks file.\n"
-                               : "Time-tagged tasks file... OK\n");
-    files[5] = &timeTaggedTaskFile;
+    /* NOTE: The time-tagged task file previously opened here
+     * ("timeTaggedTasks.dat") has been removed -- time-tagged tasks are now
+     * persisted in the MRAM_TTT_SCHEDULE region (see mram_layout.h) instead
+     * of a LittleFS file. See application.c history (2026-07-28) for why:
+     * the file was opened with LFS_O_APPEND, which prevented in-place
+     * updates (marking tasks executed) from ever actually working. */
 
     fileSystemReady = 1;
 }
@@ -146,7 +148,8 @@ void openFiles(void)
 void syncFiles(void)
 {
     printToTerminal("Syncing files to storage...\n");
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 5; i++) {
+
         if (files[i] != NULL && files[i]->cfg != NULL) {
             fs_file_sync(files[i]);
         }

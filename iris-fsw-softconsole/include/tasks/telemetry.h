@@ -40,7 +40,7 @@ lfs_file_t adcsFile;
 lfs_file_t cdhFile;
 lfs_file_t payloadFile;
 lfs_file_t genericFile;
-lfs_file_t timeTaggedTaskFile;
+
 
 /*
 FreeRTOS Queues
@@ -169,20 +169,27 @@ typedef enum
 {
 	/*** POWER COMMANDS ***/
 	// POWER READ COMMANDS
-	POWER_READ_TEMP_CMD = 0,
-	POWER_READ_SOLAR_CURRENT_CMD,
-	POWER_READ_LOAD_CURRENT_CMD,
-	POWER_READ_MSB_VOLTAGE_CMD,
+	POWER_READ_TEMP_CMD = 0,        /* Byte 0: cmd, Byte 1: thermistor ID (0-6). CAN. */
+	POWER_READ_SOLAR_CURRENT_CMD,   /* Byte 0: cmd, Byte 1: panel ID (0-6). CAN. */
+	POWER_READ_LOAD_CURRENT_CMD,    /* Byte 0: cmd, Byte 1: load ID. CAN. */
+	POWER_READ_MSB_VOLTAGE_CMD,     /* Single byte. CAN. */
 	// POWER GET COMMANDS
-	POWER_GET_BATTERY_SOC_CMD,
-	POWER_GET_SA_CHARGE_STATE_CMD,
-	POWER_GET_BOOT_COUNT_CMD,
+	POWER_GET_MASTER_CURRENT_CMD,   /* Total system master current draw (mA). Single byte. CAN. */
+	POWER_GET_BATTERY_SOC_CMD,      /* Fused Battery SoC data. Single byte. CAN. */
+	POWER_GET_BATTERY_STATE_CMD,    /* Full BatterySoCState_t telemetry struct. CAN. */
+	POWER_GET_SA_CHARGE_STATE_CMD,  /* Solar array charge controller state. Single byte. CAN. */
+	POWER_GET_BOOT_COUNT_CMD,       /* EPS boot count. Single byte. CAN. */
+	POWER_GET_POW_MODE_STATE_CMD,   /* Current POWER_MODE_STATE_t struct. CAN. */
+	POWER_GET_SOLAR_PANEL_DATA_CMD, /* SOLAR_PANEL_DATA_ENTRY for panel. Byte 0: cmd, Byte 1: panel ID. */
+	POWER_GET_CCLSM_DATA_CMD,       /* Active runtime telemetry for a CCLSM load. Byte 0: cmd, Byte 1: load ID. */
 	// POWER SET COMMANDS
-	POWER_SET_LOAD_OFF_CMD,
-	POWER_SET_LOAD_ON_CMD,
-	POWER_SET_SOLAR_OFF_CMD,
-	POWER_SET_SOLAR_ON_CMD,
-	POWER_SET_POW_MODE_CMD,
+	POWER_SET_LOAD_OFF_CMD,         /* Byte 0: cmd, Byte 1: load ID. CAN. */
+	POWER_SET_LOAD_ON_CMD,          /* Byte 0: cmd, Byte 1: load ID. CAN. */
+	POWER_SET_SOLAR_OFF_CMD,        /* Byte 0: cmd, Byte 1: panel ID. CAN. */
+	POWER_SET_SOLAR_ON_CMD,         /* Byte 0: cmd, Byte 1: panel ID. CAN. */
+	POWER_SET_POW_MODE_CMD,         /* Byte 0: cmd, Byte 1: target mode. */
+	POWER_REQ_POW_MODE_CHANGE_CMD,  /* EPS requests mode transition approval. Byte 0: cmd, Byte 1: current mode, Byte 2: requested mode. */
+	POWER_CDH_DEMAND_POW_MODE_CMD,  /* CDH-forced mode override. Byte 0: cmd, Byte 1: target mode. */
 	// POWER RESET COMMAND
 	POWER_RESET_LOAD_SWITCH_CMD,
 	// POWER FRAM commands
