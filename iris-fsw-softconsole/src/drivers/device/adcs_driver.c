@@ -62,7 +62,7 @@ volatile double sun_angle_max_vector_length = sin(SUN_MAX_DETECTABLE_ANGLE);
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 
-void vADCSDriver(void * pvParameters) {
+void vAdcsDrv(void *pvParameters) {
     vTaskDelay(700);
 
 	printToTerminal("ADCS Driver Task started.\n");

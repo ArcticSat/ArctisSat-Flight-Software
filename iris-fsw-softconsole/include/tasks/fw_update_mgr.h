@@ -88,7 +88,7 @@ typedef struct {
 //  Stack Size: The task should be initialized with n word stack size.
 //  Parameters:
 //------------------------------------------------------------------------------
-void vFw_Update_Mgr_Task(void * pvParams);
+void vFwUpdateMgr(void *pvParams);
 
 void listFwFiles();
 

@@ -190,7 +190,7 @@ static int ccsds_parse(const uint8_t *buf, size_t buf_len,
 //  prepends any leftover bytes from the previous wakeup, then parses as many
 //  complete CCSDS Space Packets as possible and posts them to commsRxQueue.
 //------------------------------------------------------------------------------
-void commsReceiverTask(void *pvParameters) {
+void vCommsRx(void *pvParameters) {
     (void)pvParameters;
     vTaskDelay(pdMS_TO_TICKS(500));
     printToTerminal("COMMS Receiver task started.\n");
@@ -294,7 +294,7 @@ void commsReceiverTask(void *pvParameters) {
 //  For TC packets (APID_UPLINK_CMD), the first byte of data is the function
 //  code (CMD_FUNC_CODE_OFFSET).
 //------------------------------------------------------------------------------
-void commsHandlerTask(void *pvParameters) {
+void vCommsHandler(void *pvParameters) {
     (void)pvParameters;
     radioPacket_t rx_pkt;
 
@@ -398,7 +398,7 @@ void commsHandlerTask(void *pvParameters) {
 //  The APID is taken from radioPacket_t.type so that each logical stream
 //  (debug, telemetry, ADCS, etc.) has its own APID on the downlink.
 //------------------------------------------------------------------------------
-void commsTransmitterTask(void *pvParameters) {
+void vCommsTx(void *pvParameters) {
     (void)pvParameters;
     radioPacket_t *pkt;
 

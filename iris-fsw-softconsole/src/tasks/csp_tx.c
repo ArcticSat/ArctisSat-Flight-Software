@@ -30,7 +30,7 @@
 // TASK IMPLEMENTATION
 //------------------------------------------------------------------------------
 
-void vCspTxTask(void *pvParameters) {
+void vCspTx(void *pvParameters) {
     (void)pvParameters;
 
     /* Wait for the CSP stack to finish initialising in vCSP_Server before

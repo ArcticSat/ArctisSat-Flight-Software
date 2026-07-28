@@ -124,7 +124,7 @@ static void writeTTTSlot(uint8_t index, timeTaggedTask_t *task)
 // FUNCTIONS
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-void vMissionLoop() {
+void vMissionLoop(void *pvParameters) {
     uint32_t loopCount = 0;
     char buf[TERM_BUF_SIZE];
 

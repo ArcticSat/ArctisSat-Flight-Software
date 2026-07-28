@@ -68,7 +68,7 @@ QueueHandle_t taskQueue;
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-void vMissionLoop();
+void vMissionLoop(void *pvParameters);
 void InitMissionOperations(void);
 void InitNormalOperations(void);
 void scheduleTimeTaggedTask(timeTaggedTask_t *task);

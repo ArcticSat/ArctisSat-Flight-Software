@@ -373,7 +373,7 @@ int is_csp_up();
 This function manages telemetry operations including requesting, committing, and downlinking telemetry.
 Stack size: STACK_TELEMETRY (600 words). Priority: PRIO_NORMAL.
 */
-void telemetryManager(void *pvParameters);
+void vTelemMgr(void *pvParameters);
 
 /* Opens all telemetry log files on the LittleFS filesystem. Called once at boot. */
 void openFiles(void);

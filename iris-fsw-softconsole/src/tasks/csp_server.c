@@ -91,7 +91,7 @@ void unpack_2_floats(const uint8_t *buf, float *f1, float *f2)
 }
 
 
-void vCSP_Server(void *pvParameters) {
+void vCspServer(void *pvParameters) {
     vTaskDelay(1000);
     csp_conn_t *conn = NULL;
     csp_packet_t *packet = NULL;

@@ -20,7 +20,7 @@ void HandleCdhCommand(telemetryPacket_t * cmd_pkt);
 //         -1 -> Not an immediate command. So the sche
 int handleCdhImmediateCommand(telemetryPacket_t * cmd_pkt, csp_conn_t * conn);
 
-void vCanServer(void * pvParameters);
+void vCanServer(void *pvParameters);
 bool spacecraftIsBackwards(void);
 
 

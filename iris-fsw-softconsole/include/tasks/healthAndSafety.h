@@ -96,7 +96,7 @@ void logError(errorType_t type, severityLevel_t sev, uint8_t* data, size_t dataL
 /*
 FreeRTOS Task for Health and Safety monitoring. Handles error processing and system health checks.
 */
-void vHealthAndSafety();
+void vHealthSafety(void *pvParameters);
 
 
 #endif /* INCLUDE_TASKS_HEALTHANDSAFETY_H_ */

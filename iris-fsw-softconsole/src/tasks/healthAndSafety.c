@@ -25,7 +25,7 @@ void pack_u32_be(uint8_t *buf, uint32_t index, uint32_t value)
 
 char buf[32];
 caughtError_t receivedError;
-void vHealthAndSafety() {
+void vHealthSafety(void *pvParameters) {
   uint8_t loopCount = 0;
   printToTerminal("Health and Safety Task started.\n");
   for (;;) {

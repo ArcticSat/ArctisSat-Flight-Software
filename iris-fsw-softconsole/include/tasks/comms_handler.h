@@ -56,7 +56,7 @@
  *
  * Must run at PRIO_HIGH (2) to drain the hardware FIFO before overflow.
  */
-void commsReceiverTask(void *pvParameters);
+void vCommsRx(void *pvParameters);
 
 /**
  * @brief UART command handler task.
@@ -64,7 +64,7 @@ void commsReceiverTask(void *pvParameters);
  * Drains commsRxQueue.  Dispatches received CCSDS TC packets to the
  * appropriate subsystem handler based on APID and function code.
  */
-void commsHandlerTask(void *pvParameters);
+void vCommsHandler(void *pvParameters);
 
 /**
  * @brief UART Tx task.
@@ -73,7 +73,7 @@ void commsHandlerTask(void *pvParameters);
  * Space Packet (using ccsds_build_packet()) and transmits it over UART0
  * in polled mode.
  */
-void commsTransmitterTask(void *pvParameters);
+void vCommsTx(void *pvParameters);
 
 //------------------------------------------------------------------------------
 // UTILITY FUNCTIONS

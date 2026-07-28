@@ -161,7 +161,7 @@ void syncFiles(void)
 // TELEMETRY MANAGER TASK
 //------------------------------------------------------------------------------
 
-void telemetryManager(void *pvParameters)
+void vTelemMgr(void *pvParameters)
 {
     (void)pvParameters;
     printToTerminal("File telemetry manager started.\n");

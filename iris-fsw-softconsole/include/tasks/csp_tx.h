@@ -27,6 +27,6 @@
  * Priority   : PRIO_NORMAL (1)
  * Parameters : unused (pass NULL)
  */
-void vCspTxTask(void *pvParameters);
+void vCspTx(void *pvParameters);
 
 #endif /* TASKS_CSP_TX_H_ */

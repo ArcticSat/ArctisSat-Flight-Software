@@ -215,56 +215,56 @@ static void prvCreateTasks(void) {
     printToTerminal("\n--- Task init ---\n");
 
     /* CSP Server — receives all inbound CAN/CSP packets and dispatches them */
-    create_task(vCSP_Server, "cspServer ",
+    create_task(vCspServer, "CspServer",
                 STACK_CSP_SERVER, NULL, PRIO_NORMAL,
                 &monitoredTasks[CSP_SERVER_TASK_INDEX]);
 
     /* CSP Tx — drains txQueue and sends packets over CSP/CAN */
-    create_task(vCspTxTask, "CSP Tx    ",
+    create_task(vCspTx, "CspTx",
                 STACK_CSP_TX, NULL, PRIO_NORMAL,
                 &monitoredTasks[CSP_TX_TASK_INDEX]);
 
     /* UART Handler — dispatches parsed CCSDS commands from commsRxQueue */
-    create_task(commsHandlerTask, "UARTHandle",
+    create_task(vCommsHandler, "CommsHndlr",
                 STACK_UART_HANDLER, NULL, PRIO_NORMAL,
                 &monitoredTasks[UART_HANDLER_TASK_INDEX]);
 
     /* UART Tx — wraps outbound data in CCSDS frames and sends over UART0 */
-    create_task(commsTransmitterTask, "UART Tx   ",
+    create_task(vCommsTx, "CommsTx",
                 STACK_UART_TX, NULL, PRIO_NORMAL,
                 &monitoredTasks[UART_TX_TASK_INDEX]);
 
     /* UART Rx — woken by ISR; parses CCSDS frames into commsRxQueue.
      * Runs at PRIO_HIGH so it drains the hardware FIFO before overflow. */
-    create_task(commsReceiverTask, "UART Rx   ",
+    create_task(vCommsRx, "CommsRx",
                 STACK_UART_RX, NULL, PRIO_HIGH,
                 &monitoredTasks[UART_RX_TASK_INDEX]);
     /* Tell the UART ISR which task to notify on new data */
     setTaskToNotify(monitoredTasks[UART_RX_TASK_INDEX]);
 
     /* ADCS Driver — polls ADCS over SPI and logs gyro/magnetometer data */
-    create_task(vADCSDriver, "ADCS Drvr ",
+    create_task(vAdcsDrv, "AdcsDrv",
                 STACK_ADCS, NULL, PRIO_NORMAL,
                 &monitoredTasks[ADCS_DRIVER_TASK_INDEX]);
 
     /* Power Driver — periodic ping to EPS over CSP/CAN */
-    create_task(vPowerDriver, "PWRHandler",
+    create_task(vEpsDrv, "EpsDrv",
                 STACK_POWER, NULL, PRIO_NORMAL,
                 &monitoredTasks[POWER_DRIVER_TASK_INDEX]);
 
     /* Telemetry Manager — commits telemetry packets to the flash filesystem */
-    create_task(telemetryManager, "Telemetry ",
+    create_task(vTelemMgr, "TelemMgr",
                 STACK_TELEMETRY, NULL, PRIO_NORMAL,
                 &monitoredTasks[TELEMETRY_TASK_INDEX]);
 
     /* Mission Loop — runs the time-tagged task scheduler and RTC heartbeat */
-    create_task(vMissionLoop, "Mission   ",
+    create_task(vMissionLoop, "MissionLoop",
                 STACK_MISSION, NULL, PRIO_NORMAL,
                 &monitoredTasks[MISSION_TASK_INDEX]);
 
     /* Health & Safety — processes error queue and services the watchdog.
      * Runs at PRIO_HIGH so the watchdog is always serviced on time. */
-    create_task(vHealthAndSafety, "HlthSafety",
+    create_task(vHealthSafety, "HlthSafety",
                 STACK_HEALTH, NULL, PRIO_HIGH,
                 &monitoredTasks[HEALTH_AND_SAFETY_TASK_INDEX]);
 

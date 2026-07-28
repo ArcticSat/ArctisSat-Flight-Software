@@ -57,6 +57,6 @@ void sendData(char*, int, int);
 //  Stack Size: The task should be initialized with 160 word stack size.
 //  Parameters: InputQueues_t struct.
 //------------------------------------------------------------------------------
-void vCSP_Server(void * pvParameters);
+void vCspServer(void *pvParameters);
 
 #endif

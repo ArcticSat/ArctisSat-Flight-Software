@@ -287,7 +287,7 @@ int copy_to_prog_flash(char * filename, uint32_t address){
 }
 
 
-void vFw_Update_Mgr_Task(void * pvParams){
+void vFwUpdateMgr(void *pvParams) {
 
 
     lfs_file_t fwfile = {0};
@@ -306,6 +306,24 @@ void vFw_Update_Mgr_Task(void * pvParams){
 
     //Check the persistent memory to bring back any previous state
     initializeFwMgr();
+
+    // Fix #1: Auto-trigger POST_VERIFY on boot if the last reboot was an OTA
+    // update.  Previously getLastRebootReason() was never called on startup, so
+    // the ground had to manually send CDH_FW_POST_VER_CMD after every OTA
+    // reboot.  If contact was lost after the reboot, post-verification never
+    // ran.  We now check the persisted reboot reason here and transition
+    // directly into FW_STATE_POST_VERIFY so it runs automatically.
+    {
+        uint8_t reboot_reason = REBOOT_UNKNOWN;
+        getLastRebootReason(&reboot_reason);
+        if (reboot_reason == REBOOT_OTA_UPDATE) {
+            printf("Boot after OTA update detected — entering POST_VERIFY.\n");
+            // Clear the reason so a subsequent normal reboot doesn't re-run
+            // post-verify unnecessarily.
+            setLastRebootReason(REBOOT_UNKNOWN);
+            fwMgrState = FW_STATE_POST_VERIFY;
+        }
+    }
 
     //Run the state machine.
     while(1){
@@ -745,6 +763,22 @@ void setFwDesignVer(uint8_t slot, uint8_t ver){
 }
 
 void forceFwManagerState(uint8_t state){
+
+    // Fix #2: forceFwManagerState() previously bypassed all state machine
+    // guards, allowing the system to jump directly into FW_STATE_UPDATE
+    // without going through PRE_VERIFY.  This meant an unverified firmware
+    // image could be flashed.  We now block the two dangerous direct
+    // transitions:
+    //   - IDLE  → UPDATE  (must go through PRE_VERIFY → ARMED first)
+    //   - ARMED → UPDATE  is still allowed (normal flow after arm)
+    // Any other forced transition is permitted for ground-commanded recovery.
+    if (state == FW_STATE_UPDATE &&
+        fwMgrState != FW_STATE_ARMED &&
+        fwMgrState != FW_STATE_UPDATE) {
+        printf("forceFwManagerState: blocked direct jump to UPDATE from state %d "
+               "(must be ARMED first).\n", fwMgrState);
+        return;
+    }
 
     fwMgrState = state;
 }
