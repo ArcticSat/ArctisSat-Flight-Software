@@ -364,8 +364,24 @@ int is_csp_up();
 
 /*
 This function manages telemetry operations including requesting, committing, and downlinking telemetry.
+Stack size: STACK_TELEMETRY (600 words). Priority: PRIO_NORMAL.
 */
-void telemetryManager();
+void telemetryManager(void *pvParameters);
+
+/* Opens all telemetry log files on the LittleFS filesystem. Called once at boot. */
+void openFiles(void);
+
+/* Requests fresh telemetry from each subsystem over CSP. */
+void requestTelem(void);
+void requestTelemPower(void);
+void requestTelemADCS(void);
+void requestTelemPayload(void);
+
+/* Drains telemetryQueue and appends records to the appropriate log file. */
+void commitTelemToFile(void);
+
+/* Reads all telemetry log files and downlinks them over UART, then clears them. */
+void downlinkTelem(void);
 
 /*
 These functions log telemetry data for specific subsystems.
@@ -396,12 +412,20 @@ int preRtosPrintRaw;
 
 int printf(const char *fmt, ...);
 void logTelem(char*, int);
-void printToTerminal(char*);
 void printMsg(char * msg);
 void sendTelemetry(telemetryPacket_t * packet);//Sends telemetry to CDH.
 void sendTelemetry_direct(telemetryPacket_t * packet,csp_conn_t * conn); //For directly responding to a message.
 void sendCommand(telemetryPacket_t * packet,uint8_t addr);//Sends a cmd packet to the cmd port of the subsytem at address addr.
 void sendTelemetryAddr(telemetryPacket_t * packet,uint8_t addr); //Sends telemetry directly to a subsystem.
+
+/*
+ * NOTE: printToTerminal() and sendRawData() are declared in
+ * include/tasks/comms_handler.h (they are implemented in comms_handler.c).
+ * Include that header directly when you need them.
+ *
+ * telemetry.h intentionally does NOT re-declare them here to avoid
+ * duplicate-declaration warnings when both headers are included together.
+ */
 
 
 /**********************************************************/

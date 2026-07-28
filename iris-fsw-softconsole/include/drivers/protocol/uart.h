@@ -18,6 +18,8 @@
  */
 
 #include "drivers/mss_uart/mss_uart.h"
+#include <FreeRTOS-Kernel/include/FreeRTOS.h>
+#include <FreeRTOS-Kernel/include/task.h>
 
 volatile uint8_t uart0buffer[256];
 volatile size_t uxUART0UnreadBytes;
@@ -25,8 +27,20 @@ volatile size_t uxUART0UnreadBytes;
 
 void vInitializeUARTs(uint32_t baud0);
 void vTaskUARTBridge(void *pvParameters);
-static void prvUARTRxNotificationHandler( mss_uart_instance_t *pxUART );
+void prvUARTSend(mss_uart_instance_t *pxUART, const uint8_t *pcBuffer, size_t xBufferLength);
+
+/* Internal ISR callback — file-scope in uart.c but must be forward-declared
+ * before vInitializeUARTs() calls MSS_UART_set_rx_handler().
+ * Not intended for use outside uart.c. */
+static void prvUARTRxNotificationHandler(mss_uart_instance_t *pxUART);
 static void prvProcessUART0(uint8_t *pcBuffer, uint32_t ulNumBytes);
- void prvUARTSend(mss_uart_instance_t *pxUART, const uint8_t *pcBuffer, size_t xBufferLength);
+
+/**
+ * @brief Register the FreeRTOS task handle that the UART0 ISR should notify
+ *        when new bytes arrive.  Must be called before the scheduler starts.
+ *
+ * @param task  Handle of the commsReceiverTask.
+ */
+void setTaskToNotify(TaskHandle_t task);
 
 #endif /* RTOSDEMO_INCLUDE_UART_H_ */

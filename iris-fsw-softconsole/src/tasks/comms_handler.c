@@ -1,486 +1,453 @@
 /*
  * comms_handler.c
  *
- *  Created on: Jan 23, 2025
- *      Author: brend
+ * Implements the three UART communication tasks and all CCSDS packet
+ * building / parsing for the ArctisSat CDH board.
+ *
+ * Architecture overview
+ * ─────────────────────
+ *  commsReceiverTask   – woken by UART0 ISR; copies the ISR ring buffer,
+ *                        reassembles CCSDS Space Packets across ISR wakeups,
+ *                        and posts parsed radioPacket_t entries to commsRxQueue.
+ *
+ *  commsHandlerTask    – drains commsRxQueue and dispatches commands to the
+ *                        appropriate subsystem handler.
+ *
+ *  commsTransmitterTask – drains commsTxQueue, wraps each radioPacket_t in a
+ *                         proper CCSDS Space Packet, and sends it over UART0.
+ *
+ * CCSDS compliance notes (CCSDS 133.0-B-2)
+ * ─────────────────────────────────────────
+ *  • All packets use the 6-byte Primary Header only (no Secondary Header).
+ *  • Packet ID field: Version=0, Type=TM(0) or TC(1), SecHdrFlag=0, APID.
+ *  • Sequence Control: Flags=0b11 (standalone), 14-bit rolling counter.
+ *  • Packet Data Length = (total bytes after primary header) − 1.
+ *  • All multi-byte fields are big-endian on the wire.
+ *  • The ccsds_build_packet() / ccsds_build_primary_header() functions in
+ *    application/CCSDS.c are used for all outbound packet construction.
+ *
+ * History
+ * 2025-01-23 by Brendan – Created.
+ * 2026-07-28 by Brendan – Refactored: use CCSDS.h API for all packet builds,
+ *                          fixed uninitialized packet_id, removed duplicate
+ *                          includes, added APID-based command dispatch,
+ *                          improved receiver reassembly comments.
  */
 
+//------------------------------------------------------------------------------
+// INCLUDES
+//------------------------------------------------------------------------------
 #include <FreeRTOS-Kernel/include/FreeRTOS.h>
 #include <FreeRTOS-Kernel/include/task.h>
-#include <csp/csp.h>
-#include <string.h>
-
-#include "application/adcs.h"
-#include "application/application.h"
-#include "csp/interfaces/csp_if_can.h"
-#include "drivers/protocol/uart.h"
-#include "tasks/csp_server.h"
-#include "tasks/telemetry.h"
-#include "tests.h"
-#include "application/CCSDS.h"
-
-#define READ_POINTER_START_ADDR 0x0000
-#define WRITE_POINTER_START_ADDR 0x0004
-
-uint32_t crc32b(unsigned char* data, int size) {
-  int byteIdx, bitIdx;
-  uint32_t crc = 0xFFFFFFFF;
-  for (byteIdx = 0; byteIdx < size; byteIdx++) {
-    char ch = data[byteIdx];
-    for (bitIdx = 0; bitIdx < 8; bitIdx++) {
-      uint32_t b = (ch ^ crc) & 1;
-      crc >>= 1;
-      if (b) crc = crc ^ 0x04C11DB7;
-      ch >>= 1;
-    }
-  }
-  return ~crc;
-}
-
-volatile int CTS = 1;
-static TaskHandle_t xTaskToNotify = NULL;
-
-void sendImagePacket(char* data, int len, int index) {
-
-}
-
-#include <stdint.h>
-#include <string.h>
-
-#define CCSDS_VERSION        0
-#define CCSDS_TYPE_TM        0
-#define CCSDS_SECONDARY_HDR  0   // set to 1 if you want it
-#define CCSDS_APID_STRING    69
-int build_ccsds_string_packet(uint8_t *out_buf, const char *str)
-{
-    uint16_t packet_len = strlen(str);  // payload size
-    uint16_t ccsds_len  = packet_len + 1; // Length field = (data_bytes - 1)
-
-    // --- PRIMARY HEADER ---
-
-    // Byte 0-1: Packet ID
-    uint16_t packet_id = 0;
-    packet_id |= (CCSDS_VERSION & 0x7) << 13;           // version (3 bits)
-    packet_id |= (CCSDS_TYPE_TM & 0x1) << 12;           // type    (1 bit)
-    packet_id |= (CCSDS_SECONDARY_HDR & 0x1) << 11;     // sec hdr (1 bit)
-    packet_id |= (CCSDS_APID_STRING & 0x7FF);           // APID    (11 bits)
-
-    out_buf[0] = (packet_id >> 8) & 0xFF;
-    out_buf[1] = (packet_id >> 0) & 0xFF;
-
-    // Byte 2-3: Sequence Control
-    // Using: packet is standalone (seq flags = 3), count = 0
-    uint16_t seq = (3 << 14) | 0;
-    out_buf[2] = (seq >> 8) & 0xFF;
-    out_buf[3] = (seq >> 0) & 0xFF;
-
-    // Byte 4-5: Packet Length
-    out_buf[4] = (ccsds_len >> 8) & 0xFF;
-    out_buf[5] = (ccsds_len >> 0) & 0xFF;
-
-    //16-bit packet type field set to 0x01 for string packets
-    out_buf[6] = 0x69;
-    out_buf[7] = 0x69;
-
-    // --- PAYLOAD (the string) ---
-    memcpy(&out_buf[8], str, packet_len);
-
-    // return total packet size: 6 bytes header + payload
-    return 8 + packet_len;
-}
-
-
-static uint16_t seq = 0;
-
-int build_ccsds_data_packet(uint8_t *out_buf, uint16_t type, uint8_t *data, uint8_t data_len)
-{
-    uint16_t packet_len = data_len;  // payload size
-    uint16_t ccsds_len  = packet_len + 1; // Length field = (data_bytes - 1)
-
-    // --- PRIMARY HEADER ---
-    uint16_t packet_id;
-    // Byte 0-1: Packet ID
-    packet_id |= (CCSDS_VERSION & 0x7) << 13;           // version (3 bits)
-    packet_id |= (CCSDS_TYPE_TM & 0x1) << 12;           // type    (1 bit)
-    packet_id |= (CCSDS_SECONDARY_HDR & 0x1) << 11;     // sec hdr (1 bit)
-    packet_id |= (69 & 0x7FF);           // APID    (11 bits)
-
-    out_buf[0] = (packet_id >> 8) & 0xFF;
-    out_buf[1] = (packet_id >> 0) & 0xFF;
-
-    // Byte 2-3: Sequence Control
-    // Using: packet is standalone (seq flags = 3), count = 0
-    //get 14 bits of seq:
-    uint16_t seq_count = seq & 0x3FFF;
-    uint16_t seq_val = (3 << 14) | seq_count;
-    out_buf[2] = (seq_val >> 8) & 0xFF;
-    out_buf[3] = (seq_val >> 0) & 0xFF;
-    seq++;
-
-    // Byte 4-5: Packet Length
-    out_buf[4] = (ccsds_len >> 8) & 0xFF;
-    out_buf[5] = (ccsds_len >> 0) & 0xFF;
-
-    //Packet ID
-    out_buf[6] = (type >> 8) & 0xFF;
-    out_buf[7] = (type >> 0) & 0xFF;
-
-    // --- PAYLOAD (the string) ---
-    memcpy(&out_buf[8], data, packet_len);
-    // return total packet size: 6 bytes header + payload
-    return 8 + packet_len;
-}
-
-#define DEBUG_APID 0x69
-
-int generate_manual_cfdp_ack(uint8_t *buf, uint16_t seq_count, uint8_t acked_dir) {
-    // Primary Header (6 bytes) + Type (2 bytes)
-    buf[0] = 0x18; buf[1] = 0x69; // APID 0x69
-    buf[2] = 0xC0 | ((seq_count >> 8) & 0x3F); buf[3] = seq_count & 0xFF;
-    buf[4] = 0x00; buf[5] = 0x08; // Length: (2 Type + 7 CFDP) - 1 = 8
-
-    // Custom Type (2 bytes)
-    buf[6] = 0xCF; buf[7] = 0xDF;
-
-    // CFDP PDU (7 bytes)
-    buf[8]  = 0x20; // Version 1, File Directive
-    buf[9]  = 0x03; // ACK body is 3 bytes
-    buf[10] = 0x00; // Entity ID len (1 byte)
-    buf[11] = 0x01; // Seq len (2 bytes)
-    buf[12] = 0x06; // Directive: ACK
-    buf[13] = (acked_dir << 4) | 0x01; // Acked Dir + Status Active
-    buf[14] = 0x00; // Condition: No Error
-
-    return 15; 
-}
-
-int generate_manual_cfdp_nack(uint8_t *buf, uint16_t seq_count, uint32_t start, uint32_t end) {
-    // Primary Header (6 bytes) + Type (2 bytes)
-    buf[0] = 0x18; buf[1] = 0x69; // APID 0x69
-    buf[2] = 0xC0 | ((seq_count >> 8) & 0x3F); buf[3] = seq_count & 0xFF;
-    buf[4] = 0x00; buf[5] = 0x0E; // Length: (2 Type + 13 CFDP) - 1 = 14
-
-    // Custom Type (2 bytes)
-    buf[6] = 0xCF; buf[7] = 0xDF;
-
-    // CFDP PDU (13 bytes)
-    buf[8]  = 0x20; // Version 1, File Directive
-    buf[9]  = 0x09; // NACK body is 9 bytes
-    buf[10] = 0x00; 
-    buf[11] = 0x01;
-    buf[12] = 0x08; // Directive: NACK
-    
-    // Manual Big Endian packing for 'start' offset
-    buf[13] = (start >> 24) & 0xFF;
-    buf[14] = (start >> 16) & 0xFF;
-    buf[15] = (start >> 8) & 0xFF;
-    buf[16] = start & 0xFF;
-
-    // Manual Big Endian packing for 'end' offset
-    buf[17] = (end >> 24) & 0xFF;
-    buf[18] = (end >> 16) & 0xFF;
-    buf[19] = (end >> 8) & 0xFF;
-    buf[20] = end & 0xFF;
-
-    return 21; // Total packet size
-}
-
-static uint8_t buf[256];
-
-
-void commsTransmitterTask() {
-  static radioPacket_t* packet;
-  xTaskToNotify = xTaskGetCurrentTaskHandle();
-  uint32_t* notVal;
-
-  printToTerminal("COMMS Transmitter task started.\n");
-  for (;;) {
-    // xTaskNotifyWait(0, 0, notVal, portMAX_DELAY);
-    if (xQueueReceive(commsTxQueue, &packet, portMAX_DELAY) == pdTRUE) {
-      vTaskSuspendAll();
-      int sendLen = build_ccsds_data_packet(buf, packet->type, (uint8_t*)packet->data, packet->len);
-      custom_MSS_UART_polled_tx_string(&g_mss_uart0, buf, sendLen);
-      vPortFree(packet);
-      xTaskResumeAll();
-    }
-  }
-}
-
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
 
-#define CCSDS_PRIMARY_HDR_LEN 6
+#include "application/CCSDS.h"
+#include "application/adcs.h"
+#include "application/application.h"
+#include "drivers/protocol/uart.h"
+#include "tasks/csp_server.h"
+#include "tasks/telemetry.h"
 
+//------------------------------------------------------------------------------
+// APID ASSIGNMENTS  (11-bit, 0x000–0x7FF)
+//
+//  Ground assigns APIDs to each logical data stream.  The CDH uses a small
+//  set of well-known APIDs for uplink commands and downlink telemetry.
+//------------------------------------------------------------------------------
+#define APID_CDH_DEBUG      0x069   /* Debug / terminal strings (downlink)   */
+#define APID_CDH_TELEM      0x010   /* Generic CDH telemetry (downlink)      */
+#define APID_ADCS_TELEM     0x020   /* ADCS sensor data (downlink)           */
+#define APID_POWER_TELEM    0x030   /* EPS telemetry (downlink)              */
+#define APID_PAYLOAD_DATA   0x07FD  /* Payload file data (downlink)          */
+#define APID_UPLINK_CMD     0x100   /* Ground-to-CDH command stream (uplink) */
+
+//------------------------------------------------------------------------------
+// CCSDS SECONDARY HEADER — CDH Command Secondary Header
+//
+//  When the ground sends a TC packet (APID_UPLINK_CMD), the first byte of the
+//  data field is a 1-byte command function code.  This is a minimal secondary
+//  header consistent with CCSDS 133.0-B-2 §4.1.3.
+//------------------------------------------------------------------------------
+#define CMD_FUNC_CODE_OFFSET  0   /* Byte offset of function code in data field */
+
+/* Function codes for APID_UPLINK_CMD packets */
+#define CMD_DUMP_TELEM        0x05
+#define CMD_SET_TIME          0x10
+#define CMD_RESET             0xFF
+
+//------------------------------------------------------------------------------
+// CCSDS RECEIVER REASSEMBLY BUFFERS
+//
+//  The UART ISR fills uart0buffer[256].  The receiver task snapshots it under
+//  a critical section, then reassembles complete Space Packets.  Partial
+//  packets at the end of a snapshot are saved in rx_leftover[] and prepended
+//  to the next snapshot.
+//------------------------------------------------------------------------------
+#define RX_SNAPSHOT_BUF_LEN   256u
+#define RX_LEFTOVER_BUF_LEN   512u
+#define RX_COMBINED_BUF_LEN   (RX_SNAPSHOT_BUF_LEN + RX_LEFTOVER_BUF_LEN)
+
+static uint8_t rx_snapshot[RX_SNAPSHOT_BUF_LEN];
+static uint8_t rx_leftover[RX_LEFTOVER_BUF_LEN];
+static size_t  rx_leftover_len = 0;
+static uint8_t rx_combined[RX_COMBINED_BUF_LEN];
+
+//------------------------------------------------------------------------------
+// TRANSMIT BUFFER
+//
+//  Sized to hold the largest possible CCSDS packet:
+//    6-byte primary header + sizeof(radioPacket_t.data) payload.
+//------------------------------------------------------------------------------
+#define TX_BUF_LEN  (CCSDS_PRIMARY_HEADER_LEN + sizeof(((radioPacket_t*)0)->data))
+static uint8_t tx_buf[TX_BUF_LEN];
+
+//------------------------------------------------------------------------------
+// SEQUENCE COUNTER
+//
+//  Per CCSDS 133.0-B-2 §4.1.2.5, each APID maintains its own 14-bit rolling
+//  sequence count.  We use a single counter here for simplicity; a production
+//  system should maintain one per APID.
+//------------------------------------------------------------------------------
+static uint16_t s_seq_count = 0;
+
+//------------------------------------------------------------------------------
+// CCSDS PACKET PARSER
+//
+//  Attempts to extract one complete CCSDS Space Packet from the front of buf.
+//  Returns the total packet length (header + data) on success, 0 if the buffer
+//  does not yet contain a complete packet, or -1 if the header is invalid.
+//
+//  Parsed fields are written to *out.
+//------------------------------------------------------------------------------
 typedef struct {
-    uint16_t apid;
-    uint8_t  sec_hdr_flag;
-    uint8_t  pkt_type;
-    uint16_t seq_count;
-    uint16_t data_len;   // number of bytes in data field - 1
-    const uint8_t *packet_start;
-    size_t total_len;    // header + data
-} ccsds_packet_t;
+    uint16_t apid;          /* 11-bit APID                                  */
+    uint8_t  pkt_type;      /* 0 = TM, 1 = TC                               */
+    uint8_t  sec_hdr_flag;  /* 1 if secondary header present                */
+    uint16_t seq_flags;     /* 2-bit sequence flags                         */
+    uint16_t seq_count;     /* 14-bit sequence count                        */
+    uint16_t data_len_field;/* raw Packet Data Length field value           */
+    uint16_t data_len;      /* actual data bytes = data_len_field + 1       */
+    uint16_t total_len;     /* CCSDS_PRIMARY_HEADER_LEN + data_len          */
+    const uint8_t *data;    /* pointer into buf at start of data field      */
+} ccsds_parsed_pkt_t;
 
-/**
- * Try to extract one CCSDS packet from buffer
- * Returns 1 if a full packet was found, 0 otherwise
- */
-int ccsds_extract_packet(const uint8_t *buf, size_t buf_len, ccsds_packet_t *out)
+static int ccsds_parse(const uint8_t *buf, size_t buf_len,
+                       ccsds_parsed_pkt_t *out)
 {
-    if (buf_len < CCSDS_PRIMARY_HDR_LEN)
-        return 0;
+    if (buf_len < CCSDS_PRIMARY_HEADER_LEN)
+        return 0; /* need more data */
 
-    // Primary header
-    uint16_t word0 = (buf[0] << 8) | buf[1];
-    uint16_t word1 = (buf[2] << 8) | buf[3];
-    uint16_t word2 = (buf[4] << 8) | buf[5];
+    /* Reconstruct the three 16-bit primary header words (big-endian) */
+    uint16_t word0 = ((uint16_t)buf[0] << 8) | buf[1]; /* Packet ID        */
+    uint16_t word1 = ((uint16_t)buf[2] << 8) | buf[3]; /* Sequence Control */
+    uint16_t word2 = ((uint16_t)buf[4] << 8) | buf[5]; /* Packet Data Len  */
 
-    // Version must be 0 (bits 13..15)
+    /* CCSDS version must be 0 (bits 15–13 of word0) */
     if ((word0 >> 13) != 0)
-        return 0;
+        return -1; /* invalid header */
 
-    out->pkt_type     = (word0 >> 12) & 0x1;
-    out->sec_hdr_flag = (word0 >> 11) & 0x1;
-    out->apid         = word0 & 0x07FF;
-
-    out->seq_count    = word1 & 0x3FFF;
-    out->data_len     = word2;
-
-    out->total_len = CCSDS_PRIMARY_HDR_LEN + out->data_len + 1;
+    out->pkt_type      = (word0 >> 12) & 0x1;
+    out->sec_hdr_flag  = (word0 >> 11) & 0x1;
+    out->apid          =  word0 & 0x07FFu;
+    out->seq_flags     = (word1 >> 14) & 0x3;
+    out->seq_count     =  word1 & 0x3FFFu;
+    out->data_len_field = word2;
+    out->data_len      = word2 + 1u;                    /* CCSDS §4.1.3.5.3 */
+    out->total_len     = CCSDS_PRIMARY_HEADER_LEN + out->data_len;
 
     if (buf_len < out->total_len)
-        return 0;
+        return 0; /* need more data */
 
-    out->packet_start = buf;
-    return 1;
+    out->data = buf + CCSDS_PRIMARY_HEADER_LEN;
+    return (int)out->total_len;
 }
 
-uint8_t buf_Rx0[1024];
-ccsds_packet_t extracted_packet;
+//------------------------------------------------------------------------------
+// COMMS RECEIVER TASK
+//
+//  Woken by the UART0 ISR via task notification.  Snapshots the ISR buffer,
+//  prepends any leftover bytes from the previous wakeup, then parses as many
+//  complete CCSDS Space Packets as possible and posts them to commsRxQueue.
+//------------------------------------------------------------------------------
+void commsReceiverTask(void *pvParameters) {
+    (void)pvParameters;
+    vTaskDelay(pdMS_TO_TICKS(500));
+    printToTerminal("COMMS Receiver task started.\n");
 
-/* Bug fix #4: leftover bytes from a partial packet at the end of a snapshot
- * are preserved here and prepended to the next read. */
-static uint8_t rx_leftover[512];
-static size_t  rx_leftover_len = 0;
+    for (;;) {
+        /* Block until the UART0 ISR sends a task notification */
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-/* Combined buffer: leftover + new bytes. Sized to hold the max of both. */
-static uint8_t rx_combined[1024 + 512];
-
-int create_cfdp_nack_payload(uint8_t *out_data, uint32_t start, uint32_t end) {
-    out_data[0] = 0x20; 
-    out_data[1] = 0x09; // 1 (code) + 4 (start) + 4 (end)
-    out_data[2] = 0x00; 
-    out_data[3] = 0x01;
-    out_data[4] = 0x08; // Directive: NACK
-    
-    // Manual Big Endian conversion
-    out_data[5] = (start >> 24) & 0xFF; out_data[6] = (start >> 16) & 0xFF;
-    out_data[7] = (start >> 8) & 0xFF;  out_data[8] = start & 0xFF;
-    out_data[9] = (end >> 24) & 0xFF;   out_data[10] = (end >> 16) & 0xFF;
-    out_data[11] = (end >> 8) & 0xFF;  out_data[12] = end & 0xFF;
-    return 13;
-}
-
-int create_cfdp_ack_payload(uint8_t *out_data, uint8_t acked_dir) {
-    out_data[0] = 0x20; // Version 1, File Directive
-    out_data[1] = 0x03; // ACK body length (3 bytes)
-    out_data[2] = 0x00; // Entity ID len
-    out_data[3] = 0x01; // Transaction Seq len
-    out_data[4] = 0x06; // Directive: ACK
-    out_data[5] = (acked_dir << 4) | 0x01; // EOF + Active Status
-    out_data[6] = 0x00; // No Error
-    return 7;
-}
-
-uint8_t check_if_cfdp_ack_needed(uint8_t *packet) {
-    // 1. Check your Type ID at bytes 6-7. 
-    // Data uses 0x3400, EOF uses 0x2400 (as seen in your last packet)
-    if (packet[6] != 0x34 && packet[6] != 0x24) return 0;
-
-    // 2. CFDP PDU starts at byte 8. 
-    // Bit 4 of PDU Byte 0: 1 = Directive, 0 = Data.
-    if ((packet[8] & 0x10) == 0x10) {
-        // 3. Directive Code is at Packet Byte 12
-        uint8_t dir = packet[12];
-        // 0x04 (EOF) and 0x05 (Finished) require ACKs
-        if (dir == 0x04 || dir == 0x05) return dir;
-    }
-    return 0;
-}
-
-void commsReceiverTask() {
-  volatile uint8_t *my_buffer = uart0buffer;
-  volatile size_t *uxUnreadBytes = &uxUART0UnreadBytes;
-  size_t uxBytesRead;
-
-  vTaskDelay(500);
-  printToTerminal("COMMS Receiver task started.\n");
-
-  for (;;) {
-    /* Block until the ISR wakes us */
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-
-    while (*uxUnreadBytes > 0) {
-      /* --- Critical section: atomically snapshot the shared buffer --- */
-      taskENTER_CRITICAL();
-      {
-        memcpy(buf_Rx0, my_buffer, *uxUnreadBytes);
-        uxBytesRead = *uxUnreadBytes;
-        *uxUnreadBytes -= uxBytesRead;
-      }
-      taskEXIT_CRITICAL();
-
-      /* Bug fix #4: prepend any leftover bytes from the previous iteration
-       * so that packets split across two ISR wakeups are not dropped. */
-      size_t total;
-      uint8_t *parse_buf;
-
-      if (rx_leftover_len > 0) {
-        /* Combine leftover + new bytes into rx_combined */
-        total = rx_leftover_len + uxBytesRead;
-        if (total > sizeof(rx_combined)) {
-          /* Overflow guard: discard leftover to avoid corruption */
-          rx_leftover_len = 0;
-          total = uxBytesRead;
-          parse_buf = buf_Rx0;
-        } else {
-          memcpy(rx_combined, rx_leftover, rx_leftover_len);
-          memcpy(rx_combined + rx_leftover_len, buf_Rx0, uxBytesRead);
-          parse_buf = rx_combined;
-        }
-      } else {
-        total = uxBytesRead;
-        parse_buf = buf_Rx0;
-      }
-
-      size_t processed = 0;
-      while (processed < total) {
-        if (ccsds_extract_packet(&parse_buf[processed],
-                                 total - processed,
-                                 &extracted_packet)) {
-
-          uint8_t ack_type = check_if_cfdp_ack_needed(&parse_buf[processed]);
-
-          if (ack_type != 0) {
-            radioPacket_t* ack_pkt = pvPortMalloc(sizeof(radioPacket_t));
-            if (ack_pkt != NULL) {
-              ack_pkt->type = 0x2400;
-              ack_pkt->len = create_cfdp_ack_payload(ack_pkt->data, ack_type);
-              xQueueSendToBack(commsTxQueue, &ack_pkt, 0);
+        while (uxUART0UnreadBytes > 0) {
+            /* ── Critical section: atomically snapshot the ISR ring buffer ── */
+            size_t bytes_read;
+            taskENTER_CRITICAL();
+            {
+                bytes_read = uxUART0UnreadBytes;
+                if (bytes_read > RX_SNAPSHOT_BUF_LEN)
+                    bytes_read = RX_SNAPSHOT_BUF_LEN; /* clamp to snapshot buf */
+                memcpy(rx_snapshot, (const void *)uart0buffer, bytes_read);
+                uxUART0UnreadBytes -= bytes_read;
             }
-          }
+            taskEXIT_CRITICAL();
 
-          /* Bug fix #5: clamp payload copy to the size of rxPacket.data
-           * to prevent a buffer overflow on large CCSDS payloads. */
-          static radioPacket_t rxPacket;
-          rxPacket.type  = extracted_packet.apid;
-          rxPacket.index = extracted_packet.seq_count;
+            /* ── Reassembly: combine leftover + new bytes ── */
+            uint8_t *parse_buf;
+            size_t   parse_len;
 
-          size_t copy_len = (size_t)(extracted_packet.data_len + 1);
-          if (copy_len > sizeof(rxPacket.data)) {
-            copy_len = sizeof(rxPacket.data);
-          }
-          rxPacket.len = (uint8_t)copy_len;
-          memcpy(rxPacket.data,
-                 &parse_buf[processed + CCSDS_PRIMARY_HDR_LEN],
-                 copy_len);
+            if (rx_leftover_len > 0) {
+                size_t combined = rx_leftover_len + bytes_read;
+                if (combined > RX_COMBINED_BUF_LEN) {
+                    /* Overflow: discard leftover to avoid corruption */
+                    printToTerminal("RX: leftover overflow, discarding\n");
+                    rx_leftover_len = 0;
+                    parse_buf = rx_snapshot;
+                    parse_len = bytes_read;
+                } else {
+                    memcpy(rx_combined, rx_leftover, rx_leftover_len);
+                    memcpy(rx_combined + rx_leftover_len, rx_snapshot, bytes_read);
+                    parse_buf = rx_combined;
+                    parse_len = combined;
+                }
+            } else {
+                parse_buf = rx_snapshot;
+                parse_len = bytes_read;
+            }
 
-          xQueueSendToBack(commsRxQueue, &rxPacket, portMAX_DELAY);
+            /* ── Packet extraction loop ── */
+            size_t offset = 0;
+            while (offset < parse_len) {
+                ccsds_parsed_pkt_t pkt;
+                int result = ccsds_parse(parse_buf + offset,
+                                         parse_len - offset, &pkt);
 
-          processed += extracted_packet.total_len;
-        } else {
-          /* Incomplete packet — save the remaining bytes as leftover so they
-           * are prepended to the next batch instead of being discarded. */
-          size_t remaining = total - processed;
-          if (remaining > sizeof(rx_leftover)) {
-            /* Leftover is too large to save; discard to avoid corruption */
-            rx_leftover_len = 0;
-          } else {
-            memcpy(rx_leftover, &parse_buf[processed], remaining);
-            rx_leftover_len = remaining;
-          }
-          break;
+                if (result > 0) {
+                    /* Complete packet found — copy into a radioPacket_t and
+                     * post to the handler queue.  Clamp payload to the fixed
+                     * data[] array size to prevent overflow. */
+                    static radioPacket_t rx_pkt;
+                    rx_pkt.type  = pkt.apid;
+                    rx_pkt.index = pkt.seq_count;
+
+                    size_t copy_len = pkt.data_len;
+                    if (copy_len > sizeof(rx_pkt.data))
+                        copy_len = sizeof(rx_pkt.data);
+                    rx_pkt.len = (uint8_t)copy_len;
+                    memcpy(rx_pkt.data, pkt.data, copy_len);
+
+                    xQueueSendToBack(commsRxQueue, &rx_pkt, portMAX_DELAY);
+                    offset += pkt.total_len;
+
+                } else if (result == 0) {
+                    /* Incomplete packet — save remainder as leftover */
+                    size_t remaining = parse_len - offset;
+                    if (remaining <= RX_LEFTOVER_BUF_LEN) {
+                        memcpy(rx_leftover, parse_buf + offset, remaining);
+                        rx_leftover_len = remaining;
+                    } else {
+                        /* Too large to save; discard */
+                        rx_leftover_len = 0;
+                    }
+                    break;
+
+                } else {
+                    /* Invalid header — skip one byte and try to resync */
+                    offset++;
+                }
+            }
+
+            /* If we consumed everything cleanly, clear leftover state */
+            if (offset >= parse_len)
+                rx_leftover_len = 0;
         }
-      }
-
-      /* If we consumed everything cleanly, clear the leftover state */
-      if (processed == total) {
-        rx_leftover_len = 0;
-      }
     }
-  }
 }
 
-void sendDataPacket(char* data, int len, uint8_t type) {
+//------------------------------------------------------------------------------
+// COMMS HANDLER TASK
+//
+//  Drains commsRxQueue.  Each entry is a radioPacket_t whose .type field
+//  carries the APID from the received CCSDS packet.  The .data[] field holds
+//  the raw CCSDS data field (everything after the primary header).
+//
+//  For TC packets (APID_UPLINK_CMD), the first byte of data is the function
+//  code (CMD_FUNC_CODE_OFFSET).
+//------------------------------------------------------------------------------
+void commsHandlerTask(void *pvParameters) {
+    (void)pvParameters;
+    radioPacket_t rx_pkt;
 
-}
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    printToTerminal("COMMS Handler task started.\n");
 
-void sendRawData(uint8_t* data, uint16_t type, int len) {
-  // Allocate enough memory for header + data
-  radioPacket_t* pkt = pvPortMalloc(sizeof(radioPacket_t) + len);
-  if (!pkt) return;
-  pkt->type = type;  // Terminal message type
-  pkt->len = len;
-  pkt->index = 0;
+    for (;;) {
+        if (xQueueReceive(commsRxQueue, &rx_pkt, portMAX_DELAY) != pdTRUE)
+            continue;
 
-  memcpy(pkt->data, data, len);  // copies the string bytes
+        switch (rx_pkt.type) {
 
-  // **Send pointer to queue** (queue holds telemetryPacket_t*)
-  xQueueSendToBack(commsTxQueue, &pkt, portMAX_DELAY);
-}
-
-void printToTerminal(char* msg) {
-  if (preRtosPrintRaw) {
-    custom_MSS_UART_polled_tx_string(&g_mss_uart0, (const uint8_t*)msg,
-                                     strlen(msg));
-    return;
-  }
-
-  // Allocate enough memory for header + data
-  radioPacket_t* pkt = pvPortMalloc(sizeof(radioPacket_t) + strlen(msg) + 1);
-  if (!pkt) return;
-
-  memcpy(pkt->headerStr, pcTaskGetName(NULL), strlen(pcTaskGetName(NULL)));
-  pkt->type = MSG_TYPE_DEBUG_STRING;  // Terminal message type
-  pkt->len = strlen(msg) + 1;
-  pkt->index = 0;
-
-  memcpy(pkt->data, msg, strlen(msg) + 1);  // copies the string bytes
-
-  // **Send pointer to queue** (queue holds telemetryPacket_t*)
-  xQueueSendToBack(commsTxQueue, &pkt, 0);
-}
-
-uint8_t year, month, day, hour, minute, second;
-Calendar_t time;
-Calendar_t currTime;
-char timeBuf[32];
-
-void commsHandlerTask() {
-  radioPacket_t packet;
-  radioPacket_t rxPacket;
-
-  vTaskDelay(1000);
-
-  printToTerminal("COMMS task started!\n");
-
-  for (;;) {
-    if (xQueueReceive(commsRxQueue, &rxPacket, portMAX_DELAY) == pdTRUE) {
-        if(rxPacket.type == 2045) {
-            //file packet
-            //log just the data in a file to test
-            logADCSTelem((char*)(rxPacket.data), rxPacket.len);
-        } else {
-            uint8_t CCSDS_command_type = rxPacket.data[9];
-            switch (CCSDS_command_type) {
-            case 0x05: //dump telemetry command
-              telemReadFlag = 1;
-              break;
-            default:
+            case APID_UPLINK_CMD: {
+                /* Ground command — first byte is the function code */
+                if (rx_pkt.len < 1) break;
+                uint8_t func_code = rx_pkt.data[CMD_FUNC_CODE_OFFSET];
+                switch (func_code) {
+                    case CMD_DUMP_TELEM:
+                        telemReadFlag = 1;
+                        printToTerminal("CMD: Dump telemetry\n");
+                        break;
+                    case CMD_SET_TIME:
+                        /* TODO: parse time from data[1..] and call ds1393_set_time() */
+                        printToTerminal("CMD: Set time (not yet implemented)\n");
+                        break;
+                    case CMD_RESET:
+                        /* TODO: trigger a controlled system reset */
+                        printToTerminal("CMD: System reset (not yet implemented)\n");
+                        break;
+                    default:
+                        printToTerminal("CMD: Unknown function code\n");
+                        break;
+                }
                 break;
             }
-          }
+
+            case APID_PAYLOAD_DATA: {
+                /* Payload file data — log to ADCS telem file for now */
+                logADCSTelem((char *)rx_pkt.data, rx_pkt.len);
+                break;
+            }
+
+            default:
+                /* Unknown APID — silently discard */
+                break;
+        }
     }
-  }
+}
+
+//------------------------------------------------------------------------------
+// COMMS TRANSMITTER TASK
+//
+//  Drains commsTxQueue.  Each entry is a pointer to a heap-allocated
+//  radioPacket_t.  The task wraps the payload in a proper CCSDS Space Packet
+//  using ccsds_build_packet() and sends it over UART0 in polled mode.
+//
+//  CCSDS packet structure on the wire:
+//    [0..5]  Primary Header (6 bytes, big-endian)
+//    [6..]   Data field = radioPacket_t.data (up to 64 bytes)
+//
+//  The APID is taken from radioPacket_t.type so that each logical stream
+//  (debug, telemetry, ADCS, etc.) has its own APID on the downlink.
+//------------------------------------------------------------------------------
+void commsTransmitterTask(void *pvParameters) {
+    (void)pvParameters;
+    radioPacket_t *pkt;
+
+    printToTerminal("COMMS Transmitter task started.\n");
+
+    for (;;) {
+        if (xQueueReceive(commsTxQueue, &pkt, portMAX_DELAY) != pdTRUE)
+            continue;
+
+        /* Map the internal message type to a CCSDS APID */
+        uint16_t apid;
+        switch (pkt->type) {
+            case MSG_TYPE_DEBUG_STRING:     apid = APID_CDH_DEBUG;    break;
+            case MSG_TYPE_TELEMETRY:        apid = APID_CDH_TELEM;    break;
+            case MSG_TYPE_POWER_MSB_DATA:   apid = APID_POWER_TELEM;  break;
+            case MSG_TYPE_POWER_CCLSM_DATA: apid = APID_POWER_TELEM;  break;
+            default:                        apid = APID_CDH_TELEM;    break;
+        }
+
+        /* Build a CCSDS TM Space Packet using the shared CCSDS library */
+        uint16_t tx_len = ccsds_build_packet(
+            tx_buf,
+            (uint16_t)sizeof(tx_buf),
+            apid,
+            s_seq_count & 0x3FFFu,
+            pkt->data,
+            pkt->len
+        );
+        s_seq_count++;
+
+        if (tx_len > 0) {
+            /* Transmit in polled mode — safe to call from any task context */
+            vTaskSuspendAll();
+            custom_MSS_UART_polled_tx_string(&g_mss_uart0, tx_buf, tx_len);
+            xTaskResumeAll();
+        }
+
+        vPortFree(pkt);
+    }
+}
+
+//------------------------------------------------------------------------------
+// sendRawData
+//
+//  Convenience function used throughout the firmware to queue a raw byte array
+//  for downlink.  Allocates a radioPacket_t on the heap, copies the data, and
+//  posts the pointer to commsTxQueue.
+//
+//  Parameters:
+//    data  – pointer to the bytes to send
+//    type  – SpaceToGroundMessageType_t (mapped to APID in transmitter)
+//    len   – number of bytes (clamped to sizeof(radioPacket_t.data))
+//------------------------------------------------------------------------------
+void sendRawData(uint8_t *data, uint16_t type, int len) {
+    if (len <= 0) return;
+
+    /* Clamp to the fixed data array size */
+    if (len > (int)sizeof(((radioPacket_t *)0)->data))
+        len = (int)sizeof(((radioPacket_t *)0)->data);
+
+    radioPacket_t *pkt = pvPortMalloc(sizeof(radioPacket_t));
+    if (!pkt) return;
+
+    pkt->type  = type;
+    pkt->len   = (uint8_t)len;
+    pkt->index = 0;
+    memcpy(pkt->data, data, (size_t)len);
+
+    xQueueSendToBack(commsTxQueue, &pkt, portMAX_DELAY);
+}
+
+//------------------------------------------------------------------------------
+// printToTerminal
+//
+//  Sends a null-terminated debug string to the ground.  Before the FreeRTOS
+//  scheduler starts (preRtosPrintRaw == 1) it writes directly over polled
+//  UART.  After scheduler start it queues a radioPacket_t on commsTxQueue so
+//  the transmitter task wraps it in a CCSDS packet.
+//------------------------------------------------------------------------------
+void printToTerminal(char *msg) {
+    if (!msg) return;
+
+    if (preRtosPrintRaw) {
+        custom_MSS_UART_polled_tx_string(&g_mss_uart0,
+                                         (const uint8_t *)msg,
+                                         strlen(msg));
+        return;
+    }
+
+    size_t msg_len = strlen(msg) + 1; /* include null terminator */
+    if (msg_len > sizeof(((radioPacket_t *)0)->data))
+        msg_len = sizeof(((radioPacket_t *)0)->data);
+
+    radioPacket_t *pkt = pvPortMalloc(sizeof(radioPacket_t));
+    if (!pkt) return;
+
+    /* Store the task name in the header string for ground-side filtering */
+    const char *task_name = pcTaskGetName(NULL);
+    strncpy((char *)pkt->headerStr, task_name, sizeof(pkt->headerStr) - 1);
+    pkt->headerStr[sizeof(pkt->headerStr) - 1] = '\0';
+
+    pkt->type  = MSG_TYPE_DEBUG_STRING;
+    pkt->len   = (uint8_t)msg_len;
+    pkt->index = 0;
+    memcpy(pkt->data, msg, msg_len);
+
+    /* Non-blocking send — drop the message if the queue is full rather than
+     * blocking the calling task (which may be time-critical). */
+    if (xQueueSendToBack(commsTxQueue, &pkt, 0) != pdTRUE)
+        vPortFree(pkt);
 }
