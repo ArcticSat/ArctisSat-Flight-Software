@@ -261,7 +261,7 @@
                     					
                     <sourceEntries>
                         						
-                        <entry excluding="Libraries/libcrc/examples|Libraries/libcrc/test|tests|Libraries/libcsp/utils|Libraries/libcsp/doc|Libraries/libcsp/bindings|Libraries/libcsp/examples|Libraries/libcsp/include|Libraries/libcsp/src|Libraries/CSP/src|src" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
+                        <entry excluding="tools|Libraries/libcrc/examples|Libraries/libcrc/test|tests|Libraries/libcsp/utils|Libraries/libcsp/doc|Libraries/libcsp/bindings|Libraries/libcsp/examples|Libraries/libcsp/include|Libraries/libcsp/src|Libraries/CSP/src|src" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
                         						
                         <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="src"/>
                         						
@@ -509,7 +509,7 @@
                     					
                     <sourceEntries>
                         						
-                        <entry excluding="Libraries/libcsp/bindings|Libraries/libcsp/doc|Libraries/libcsp/examples|Libraries/libcsp/src|Libraries/CSP/src" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
+                        <entry excluding="tools|Libraries/libcsp/bindings|Libraries/libcsp/doc|Libraries/libcsp/examples|Libraries/libcsp/src|Libraries/CSP/src" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
                         						
                         <entry flags="VALUE_WORKSPACE_PATH" kind="sourcePath" name="src"/>
                         						
@@ -819,7 +819,7 @@
                     					
                     <sourceEntries>
                         						
-                        <entry excluding="Libraries/libcrc/test|Libraries/libcrc/examples|tests|Libraries/libcsp/bindings|Libraries/libcsp/doc|Libraries/libcsp/examples|Libraries/libcsp/src|Libraries/CSP/src|src" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
+                        <entry excluding="tools|Libraries/libcrc/test|Libraries/libcrc/examples|tests|Libraries/libcsp/bindings|Libraries/libcsp/doc|Libraries/libcsp/examples|Libraries/libcsp/src|Libraries/CSP/src|src" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
                         						
                         <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="src"/>
                         						

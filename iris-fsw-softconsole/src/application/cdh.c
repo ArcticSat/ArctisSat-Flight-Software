@@ -239,65 +239,15 @@ int handleCdhImmediateCommand(telemetryPacket_t * cmd_pkt, csp_conn_t * conn){
                     copy_to_prog_flash(&cmd_pkt->data[sizeof(uint32_t)], *((uint32_t*)(&cmd_pkt->data[0])));
                     break;
                 }
-                case CDH_FW_IDLE_CMD:{
-                    setFwManagerState(FW_STATE_IDLE);
-                    break;
-                }
-                case CDH_FW_RX_FW_CMD:{
-                    if(cmd_pkt->length == sizeof(Fw_metadata_t)){
-                        updateFwMetaData((Fw_metadata_t*)cmd_pkt->data);
-                    }
-                    setFwManagerState(FW_STATE_RX_FW);
-                    break;
-                }
-                case CDH_FW_PRE_VER_CMD:{
-                    setFwManagerState(FW_STATE_PRE_VERIFY);
-                    break;
-                }
-                case CDH_FW_ARM_CMD:{
-                    setFwManagerState(FW_STATE_ARMED);
-                    break;
-                }
-                case CDH_FW_EXECUTE_CMD:{
-                    setFwManagerState(FW_STATE_UPDATE);
-                    setFwTargetImage(cmd_pkt->data[0]);
-                    break;
-                }
+                // The firmware update commands themselves (RX_FW, BLOCK, PRE_VER, ARM, EXECUTE...) are
+                // CDH_FW_*_TC in fw_update_mgr.h, routed to the FW manager by comms_handler.c.
                 case CDH_FORCE_FW_STATE_CMD:{
-
-                    setFwTargetImage(cmd_pkt->data[1]);
-                    forceFwManagerState(cmd_pkt->data[0]);
-                    break;
-                }
-                case CDH_FW_EXECUTE_CONFIRM_CMD:{
-                    execute_confirm();
-                    break;
-                }
-                case CDH_FW_POST_VER_CMD:{
-                    setFwManagerState(FW_STATE_POST_VERIFY);
-                    break;
-                }
-                case CDH_FW_PUT_DATA_CMD:{
-//                    int r = rand();
-//                    if(r < 0.99*(double)RAND_MAX){ //10% of time "drop packet". FOR TESTING ONLY! REMOVE!
-                        uploadFwChunk(cmd_pkt->data,cmd_pkt->length);
-//                    }
-//                    else{
-//                        printf("CDH Simulated fw packet drop!\n");
-//                    }
-                    break;
-                }
-                case CDH_FW_GET_STATE_CMD:{
-                    uint8_t state = getFwManagerState();
-                    //They send us a Calendar_t
-                    Calendar_t currTime;
-                    MSS_RTC_get_calendar_count(&currTime);
-                    telemetryPacket_t telem;
-                    telem.telem_id = CDH_FW_STATE_ID;
-                    telem.timestamp = currTime;
-                    telem.length =1;
-                    telem.data = &state;
-                    sendTelemetryAddr(&telem, GROUND_CSP_ADDRESS); // TBC: send direct?
+                    //[state][target]. Ground-commanded recovery, see forceFwManagerState().
+                    if(cmd_pkt->length >= 2){
+                        setFwTargetImage(cmd_pkt->data[1]);
+                        forceFwManagerState(cmd_pkt->data[0]);
+                    }
+                    fw_mgr_send_status();
                     break;
                 }
                 case CDH_CHECKSUM_FILE_CMD:{
@@ -359,7 +309,8 @@ int handleCdhImmediateCommand(telemetryPacket_t * cmd_pkt, csp_conn_t * conn){
                     break;
                 }
                 case CDH_RESET_FW_MNGR_CMD:{
-                    initializeFwMgr();
+                    //Carried out by the FW manager task, which owns the upload's temp file.
+                    fw_mgr_request_reset();
                     break;
                 }
                 case CDH_FW_SET_CHECKSUM_CMD:{
@@ -383,21 +334,6 @@ int handleCdhImmediateCommand(telemetryPacket_t * cmd_pkt, csp_conn_t * conn){
                     setLastRebootReason(REBOOT_USER_SOFT_RESET);
                     SCB_Type* systemcontrol = SCB;
                     systemcontrol->AIRCR = (0x05FA << 16)|SCB_AIRCR_SYSRESETREQ_Msk;
-                    break;
-                }
-                case CDH_FW_RX_PROGRESS_CMD:{
-
-                    int curr=0;
-                    uint32_t tot=0;
-                    fw_mgr_get_rx_progress(&curr,&tot);
-                    printf("FW RX: %d bytes of %d\n",curr,tot);
-
-                    break;
-                }
-                case CDH_FW_PUT_DATA_2_CMD:{
-                    //Improved FW Upload.
-                    uploadFwChunk2(cmd_pkt->data,cmd_pkt->length);
-
                     break;
                 }
                 case CDH_CHECKSUM_FILE_PART_CMD:{
@@ -640,11 +576,16 @@ int handleCdhImmediateCommand(telemetryPacket_t * cmd_pkt, csp_conn_t * conn){
                     break;
                 }
                 case CDH_SET_FW_ARM_TIMEOUT_CMD:{
-
+                    //ICD Draft D 9.5: seconds, u16 big-endian. 4 octets: legacy milliseconds, int32 little-endian.
                     int32_t msec = 0;
-                    memcpy(&msec,cmd_pkt->data,sizeof(int32_t));
+                    if(cmd_pkt->length == 2){
+                        msec = (int32_t)(((uint16_t)cmd_pkt->data[0] << 8) | cmd_pkt->data[1]) * 1000;
+                    }
+                    else if(cmd_pkt->length >= 4){
+                        memcpy(&msec,cmd_pkt->data,sizeof(int32_t));
+                    }
                     int res =fw_mgr_set_arm_timeout(msec);
-                    printf("Timeout: %d\n",res);
+                    printf("FW arm timeout: %d ms\n",res);
                     break;
                 }
                 case CDH_WATCHDOG_DISABLE_CMD:{

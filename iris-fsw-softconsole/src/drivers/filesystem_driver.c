@@ -16,6 +16,7 @@
 #include "drivers/filesystem_driver.h"
 #include "drivers/device/memory/flash_common.h"
 #include <stdint.h>
+#include <string.h>
 
 
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -106,6 +107,7 @@ static uint8_t fs_read_buffer[FS_CACHE_SIZE];
 static uint8_t fs_write_buffer[FS_CACHE_SIZE];
 static uint8_t file_buffers[FS_MAX_OPEN_FILES][FS_CACHE_SIZE];
 static struct lfs_file_config file_configs[FS_MAX_OPEN_FILES];
+static uint8_t file_slot_used[FS_MAX_OPEN_FILES]; //Which file_buffers/file_configs entries belong to an open file.
 static uint8_t open_files;
 
 
@@ -201,7 +203,7 @@ int fs_list_dir(char * path,int recursive){
 }
 
 int fs_is_open(lfs_file_t * file){
-    lfs_mlist_isopen(lfs.mlist, (struct lfs_mlist*)file);
+    return lfs_mlist_isopen(lfs.mlist, (struct lfs_mlist*)file) ? 1 : 0;
 }
 
 int fs_file_exist(char * path){
@@ -239,6 +241,7 @@ int fs_copy_file(char * filePath, char * newPath){
     result_fs = fs_file_open( &newfile, newPath, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC);
     if(result_fs < 0){
         printf("%s: Could not open file %s: %d\n",__FUNCTION__,newPath,result_fs);
+        fs_file_close(&file);
         return result_fs;
     }
 
@@ -279,6 +282,7 @@ uint32_t fs_free_space(){
 	 FilesystemError_t result = FS_OK;
 
 	 open_files = 0;
+	 memset(file_slot_used, 0, sizeof(file_slot_used));
 	 //Get the total number of blocks by dividing the device byte count by the block byte count.
 	 config.block_count = (flash_devices[DATA_FLASH]->device_size-FS_MOUNT_OFFSET)/FS_BLOCK_SIZE;
 
@@ -392,16 +396,28 @@ int fs_file_open( lfs_file_t *file, const char *path, int flags){
 
 	if(xSemaphoreTakeRecursive(fs_lock_handle,portMAX_DELAY) == pdTRUE){
 
-		if(open_files<FS_MAX_OPEN_FILES){
+		//Pick a free cache slot. Slots must be tracked individually (not by open-file count):
+		//files are closed in any order, and reusing a slot by count would hand a still-open
+		//file's cache buffer to a new file.
+		int slot = -1;
+		for(int i = 0; i < FS_MAX_OPEN_FILES; i++){
+			if(!file_slot_used[i]){
+				slot = i;
+				break;
+			}
+		}
 
-			file_configs[open_files].attr_count = 0;
-			file_configs[open_files].attrs = 0;
-			file_configs[open_files].buffer = file_buffers[open_files];
+		if(slot >= 0){
 
-			result = lfs_file_opencfg(&lfs, file, path, flags, &file_configs[open_files]);
+			file_configs[slot].attr_count = 0;
+			file_configs[slot].attrs = 0;
+			file_configs[slot].buffer = file_buffers[slot];
+
+			result = lfs_file_opencfg(&lfs, file, path, flags, &file_configs[slot]);
 
 			if(result >=0){
-				//File open was successful, increment number of open files.
+				//File open was successful.
+				file_slot_used[slot] = 1;
 				open_files += 1;
 			}
 		}
@@ -419,16 +435,30 @@ int fs_file_close( lfs_file_t *file){
 	int result = FS_ERR_LOCK;
 
 	if(xSemaphoreTakeRecursive(fs_lock_handle,portMAX_DELAY) == pdTRUE){
-//	    vTaskSuspendAll();
-		result = lfs_file_close(&lfs, file);
-//		xTaskResumeAll();
-		if(result >=0){
-			//File close was successful, decrement number of open files.
+		if(!lfs_mlist_isopen(lfs.mlist, (struct lfs_mlist*)file)){
+			//Not open (e.g. double close): don't touch littlefs or the slot bookkeeping.
+			result = LFS_ERR_INVAL;
+		}
+		else{
+			//Find the slot before closing, while file->cfg is still ours.
+			int slot = -1;
+			for(int i = 0; i < FS_MAX_OPEN_FILES; i++){
+				if(file->cfg == &file_configs[i]){
+					slot = i;
+					break;
+				}
+			}
+
+			//lfs_file_close always releases the file, even if the final sync fails,
+			//so the slot is freed regardless of the result.
+			result = lfs_file_close(&lfs, file);
+
+			if(slot >= 0){
+				file_slot_used[slot] = 0;
+			}
 			if(open_files > 0) {
 			    open_files -= 1;
 			}
-
-			//TODO:Not sure if we should clear the file buffer. Check if lfs does this.
 		}
 
 		xSemaphoreGiveRecursive(fs_lock_handle);

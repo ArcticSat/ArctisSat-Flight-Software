@@ -61,7 +61,7 @@ int authenticate_firmware(uint8_t version, uint16_t *design_ver){
 	return result ;
 }
 
-void initiate_firmware_update(uint8_t version){
+int initiate_firmware_update(uint8_t version){
 
 	uint32_t addr = (version)?FIRMWARE_UPDATE_ADDRESS:FIRMWARE_GOLDEN_ADDRESS;
 	if(!initialized){
@@ -69,18 +69,23 @@ void initiate_firmware_update(uint8_t version){
 		initialized = 1;
 	}
 
-	//printf("Initiating Firmware Upgrade (IAP)...\n");
-	//printf("System will reboot in 5 seconds!\n");
 	vTaskDelay(5000);
 
+	//Authenticate first: only program if the system controller accepts the image.
 	MSS_SPI_set_slave_select(&g_mss_spi0,MSS_SPI_SLAVE_0);
 	uint8_t result = MSS_SYS_initiate_iap(MSS_SYS_PROG_AUTHENTICATE,addr);
+	MSS_SPI_clear_slave_select(&g_mss_spi0,MSS_SPI_SLAVE_0);
+	if(result != MSS_SYS_SUCCESS){
+		return result;
+	}
+
+	//On success this does not return: the system controller programs the device and resets it.
+	MSS_SPI_set_slave_select(&g_mss_spi0,MSS_SPI_SLAVE_0);
 	result = MSS_SYS_initiate_iap(MSS_SYS_PROG_PROGRAM,addr);
 	MSS_SPI_clear_slave_select(&g_mss_spi0,MSS_SPI_SLAVE_0);
 
-	//If we get here the IAP failed...
-	//printf("Firmware Upgrade Failed: System did not reboot (%d)\n",result);
-
+	//If we get here the IAP failed.
+	return (result == MSS_SYS_SUCCESS) ? -1 : result;
 }
 
 void repeat_program(uint32_t version){

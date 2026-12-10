@@ -28,7 +28,9 @@ enum{
 //returns 0 if ok, error code otherwise.
 int authenticate_firmware(uint8_t version, uint16_t* design_ver);
 
-void initiate_firmware_update(uint8_t version);
+//Authenticates then programs the image at the golden(0)/update(1) address via IAP. On success the
+//device is reprogrammed and reset, so this only returns on failure (the IAP status code, or -1).
+int initiate_firmware_update(uint8_t version);
 
 //This will update the spi dir file used in iap to have the correct design version for the golden/upgrade file.
 //The  adressses should never change, so those are hard coded.

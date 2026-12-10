@@ -66,32 +66,32 @@
 //
 //  CSP Server:        300  csp_accept/read + switch + logError chain
 //  CSP Tx Client:     200  queue receive + csp_send
-//  UART Handler:      300  queue receive + command dispatch + file log
-//  UART Tx:           256  queue receive + CCSDS build + polled TX
-//  UART Rx:           300  ISR notification + CCSDS parser (static buffers)
+//  COMMS Handler:     400  TC routing + legacy CDH command dispatch + printf
+//  COMMS Link:        300  RS-485 bus master to COMMS (static buffers)
 //  ADCS Driver:       400  SPI transactions + float math + logError
 //  Power Driver:      200  simple periodic ping loop
 //  Telemetry Manager: 600  file I/O + queue receive + downlink
 //  Mission Loop:      600  TTT file I/O + sprintf + RTC read
 //  Health & Safety:   500  error queue + snprintf + watchdog service
+//  FW Update Manager: 800  LittleFS file I/O + 512 B CRC buffer + printf
 //------------------------------------------------------------------------------
 #define STACK_CSP_SERVER    300
 #define STACK_CSP_TX        200
-#define STACK_UART_HANDLER  300
-#define STACK_UART_TX       256
-#define STACK_UART_RX       300
+#define STACK_UART_HANDLER  400
+#define STACK_UART_LINK     300
 #define STACK_ADCS          400
 #define STACK_POWER         200
 #define STACK_TELEMETRY     600
 #define STACK_MISSION       600
 #define STACK_HEALTH        500
+#define STACK_FW_MGR        800
 
 //------------------------------------------------------------------------------
 // TASK PRIORITIES
 //
 //  Priority 1 — normal application tasks
 //  Priority 2 — time-critical tasks:
-//    UART Rx  : must drain ISR buffer before overflow
+//    COMMS link: drains the UART ISR buffer during replies, RS-485 turnaround
 //    H&S      : must service watchdog every 100 ms regardless of other tasks
 //------------------------------------------------------------------------------
 #define PRIO_NORMAL   1
@@ -162,8 +162,8 @@ static void create_task(TaskFunction_t fn,
 // QUEUE DEPTHS
 //------------------------------------------------------------------------------
 #define QLEN_TX_QUEUE        5
-#define QLEN_COMMS_TX        10
-#define QLEN_COMMS_RX        10
+#define QLEN_COMMS_TX        16   /* commsTm_t pointers                          */
+#define QLEN_COMMS_RX        6    /* commsTc_t (202 B each); COMMS queues the rest */
 #define QLEN_TELEMETRY       5
 #define QLEN_TASK            3
 #define QLEN_ERROR           5
@@ -181,8 +181,8 @@ typedef struct {
 
 static const QueueDef_t k_queues[] = {
     { &txQueue,        QLEN_TX_QUEUE,  sizeof(satPacket)            , "txQueue"       },
-    { &commsTxQueue,   QLEN_COMMS_TX,  sizeof(radioPacket_t *)       , "commsTxQueue"  },
-    { &commsRxQueue,   QLEN_COMMS_RX,  sizeof(radioPacket_t)         , "commsRxQueue"  },
+    { &commsTxQueue,   QLEN_COMMS_TX,  sizeof(commsTm_t *)           , "commsTxQueue"  },
+    { &commsRxQueue,   QLEN_COMMS_RX,  sizeof(commsTc_t)             , "commsRxQueue"  },
     { &telemetryQueue, QLEN_TELEMETRY, sizeof(mytelemetryPacket_t *) , "telemetryQueue"},
     { &taskQueue,      QLEN_TASK,      sizeof(timeTaggedTask_t)      , "taskQueue"     },
     { &errorQueue,     QLEN_ERROR,     sizeof(caughtError_t)         , "errorQueue"    },
@@ -224,20 +224,16 @@ static void prvCreateTasks(void) {
                 STACK_CSP_TX, NULL, PRIO_NORMAL,
                 &monitoredTasks[CSP_TX_TASK_INDEX]);
 
-    /* UART Handler — dispatches parsed CCSDS commands from commsRxQueue */
+    /* COMMS Handler — routes TCs fetched from COMMS (commsRxQueue) by APID */
     create_task(vCommsHandler, "CommsHndlr",
                 STACK_UART_HANDLER, NULL, PRIO_NORMAL,
                 &monitoredTasks[UART_HANDLER_TASK_INDEX]);
 
-    /* UART Tx — wraps outbound data in CCSDS frames and sends over UART0 */
-    create_task(vCommsTx, "CommsTx",
-                STACK_UART_TX, NULL, PRIO_NORMAL,
-                &monitoredTasks[UART_TX_TASK_INDEX]);
-
-    /* UART Rx — woken by ISR; parses CCSDS frames into commsRxQueue.
-     * Runs at PRIO_HIGH so it drains the hardware FIFO before overflow. */
-    create_task(vCommsRx, "CommsRx",
-                STACK_UART_RX, NULL, PRIO_HIGH,
+    /* COMMS Link — bus master on the COMMS-CDH link (UART0): sends TM, polls
+     * for TCs. PRIO_HIGH: drains the UART ISR buffer while a reply arrives and
+     * releases the RS-485 driver within 0.5 ms of each request. */
+    create_task(vCommsLink, "CommsLink",
+                STACK_UART_LINK, NULL, PRIO_HIGH,
                 &monitoredTasks[UART_RX_TASK_INDEX]);
     /* Tell the UART ISR which task to notify on new data */
     setTaskToNotify(monitoredTasks[UART_RX_TASK_INDEX]);
@@ -267,6 +263,13 @@ static void prvCreateTasks(void) {
     create_task(vHealthSafety, "HlthSafety",
                 STACK_HEALTH, NULL, PRIO_HIGH,
                 &monitoredTasks[HEALTH_AND_SAFETY_TASK_INDEX]);
+
+    /* FW Update Manager — receives firmware images over CDH_FW_* commands,
+     * verifies them and performs IAP. PRIO_NORMAL: its long CRC/copy loops
+     * must never starve H&S or UART Rx. */
+    create_task(vFwUpdateMgr, "FwUpdMgr",
+                STACK_FW_MGR, NULL, PRIO_NORMAL,
+                &vFw_Update_Mgr_Task_h);
 
     /* Report remaining heap */
     char heapStr[32];
@@ -330,6 +333,12 @@ static void prvSetupHardware(void) {
 
     init_mram();
     printToTerminal("MRAM   OK\n");
+
+    /* Load persistent spacecraft status (reboot reason, etc.) from MRAM.
+     * Without this getLastRebootReason() always reports REBOOT_UNKNOWN, so
+     * the FW manager's automatic post-OTA verification would never run. */
+    init_memory_manager();
+    printToTerminal("MEMMGR OK\n");
 
     data_flash_status = flash_device_init(flash_devices[DATA_FLASH]);
     setupHardwareStatus.data_flash_init = data_flash_status;
