@@ -125,81 +125,172 @@ int talkToWheels() {
     return 0;
 }
 
+//-------------------------------------------------------------------------------------------------
+// ADCS command sweep test
+//-------------------------------------------------------------------------------------------------
+// Every command is issued as: command byte -> ACK, then (if the command carries a value) the value
+// byte -> echo of that value, then (for GET commands) the response payload.
+// The ADCS acknowledges a valid command by repeating the command ID and rejects anything else
+// with ADCS_NACK (0x75). The driver collapses NACKs and bad ACKs into ADCS_ERROR_BAD_ACK, so the
+// test talks to the ADCS through adcsTxRx() to be able to report the real reply byte.
+
+// Value byte sent with commands that expect one. Chosen to be a minimal/safe setpoint.
+#define ADCS_TEST_VALUE             0x01
+#define ADCS_TEST_ACK_DELAY_MS      5
+#define ADCS_TEST_CMD_DELAY_MS      50
+#define ADCS_TEST_SWEEP_DELAY_MS    5000
+#define ADCS_TEST_MSG_SIZE          96
+
+typedef struct {
+    AdcsCommands_t cmd;     // Command ID
+    const char *name;       // Command name, printed on failure
+    uint8_t isGet;          // 0 = set/action command (run first), 1 = get command (run second)
+    uint8_t valueLen;       // Number of value bytes sent after the ACK (0 = command only)
+    uint16_t responseLen;   // Number of payload bytes read after the ACK (0 = ACK only)
+} adcsTestCmd_t;
+
+// All ADCS commands, each listed exactly once, in ID order.
+static const adcsTestCmd_t adcsTestCmds[] = {
+    { .cmd = ADCS_CMD_PING,                          .name = "PING",                          .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_PWM_TORQUE_ROD_1,          .name = "SET_PWM_TORQUE_ROD_1",          .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_PWM_TORQUE_ROD_2,          .name = "SET_PWM_TORQUE_ROD_2",          .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_PWM_TORQUE_ROD_3,          .name = "SET_PWM_TORQUE_ROD_3",          .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_ON_TORQUE_ROD_1,           .name = "SET_ON_TORQUE_ROD_1",           .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_ON_TORQUE_ROD_2,           .name = "SET_ON_TORQUE_ROD_2",           .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_ON_TORQUE_ROD_3,           .name = "SET_ON_TORQUE_ROD_3",           .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_OFF_TORQUE_ROD_1,          .name = "SET_OFF_TORQUE_ROD_1",          .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_OFF_TORQUE_ROD_2,          .name = "SET_OFF_TORQUE_ROD_2",          .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_OFF_TORQUE_ROD_3,          .name = "SET_OFF_TORQUE_ROD_3",          .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_POLARITY_TORQUE_ROD_1,     .name = "SET_POLARITY_TORQUE_ROD_1",     .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_POLARITY_TORQUE_ROD_2,     .name = "SET_POLARITY_TORQUE_ROD_2",     .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_POLARITY_TORQUE_ROD_3,     .name = "SET_POLARITY_TORQUE_ROD_3",     .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_CMD_SET_PWM_COUNTER_TORQUE_ROD,    .name = "SET_PWM_COUNTER_TORQUE_ROD",    .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_SELECT_SS1,                        .name = "SELECT_SS1",                    .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_SELECT_SS2,                        .name = "SELECT_SS2",                    .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_SELECT_SS3,                        .name = "SELECT_SS3",                    .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_SELECT_SS4,                        .name = "SELECT_SS4",                    .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_GYRO_SET_I2C_ADDRESS,              .name = "GYRO_SET_I2C_ADDRESS",          .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_GYRO_SET_ODR,                      .name = "GYRO_SET_ODR",                  .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_GYRO_SET_LP_BANDWIDTH,             .name = "GYRO_SET_LP_BANDWIDTH",         .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_GYRO_SET_HP_BANDWIDTH,             .name = "GYRO_SET_HP_BANDWIDTH",         .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_GYRO_SET_HP_MODE,                  .name = "GYRO_SET_HP_MODE",              .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_GYRO_SET_HP_REFERENCE_VALUE,       .name = "GYRO_SET_HP_REFERENCE_VALUE",   .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_GYRO_SET_FILTER_PATH,              .name = "GYRO_SET_FILTER_PATH",          .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_MAGNETOMETER_SET_BANDWIDTH,        .name = "MAGNETOMETER_SET_BANDWIDTH",    .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_MAGNETOMETER_SET_OPERATION_RATE,   .name = "MAGNETOMETER_SET_OPERATION_RATE", .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_MAGNETOMETER_SET_AUTO_RESET,       .name = "MAGNETOMETER_SET_AUTO_RESET",   .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_MAGNETOMETER_SET_ODR,              .name = "MAGNETOMETER_SET_ODR",          .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_MAGNETOMETER_SET_CONTINUOUS_MODE,  .name = "MAGNETOMETER_SET_CONTINUOUS_MODE", .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_THRUSTER_SET_DES_THRUST,           .name = "THRUSTER_SET_DES_THRUST",       .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_THRUSTER_SET_DES_TIME,             .name = "THRUSTER_SET_DES_TIME",         .isGet = 0, .valueLen = 1, .responseLen = 0 },
+    { .cmd = ADCS_THRUSTER_SET_ARM,                  .name = "THRUSTER_SET_ARM",              .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_THRUSTER_SET_DISARM,               .name = "THRUSTER_SET_DISARM",           .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_SPI_PORT_TOGGLE,                   .name = "SPI_PORT_TOGGLE",               .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_SYNC_SPI,                          .name = "SYNC_SPI",                      .isGet = 0, .valueLen = 0, .responseLen = 0 },
+    { .cmd = ADCS_SUN_SENSOR_GET_MEASUREMENT,        .name = "SUN_SENSOR_GET_MEASUREMENT",    .isGet = 1, .valueLen = 0, .responseLen = ADCS_SUN_SENSOR_DATA_SIZE },
+    { .cmd = ADCS_GYRO_GET_MEASUREMENT,              .name = "GYRO_GET_MEASUREMENT",          .isGet = 1, .valueLen = 0, .responseLen = ADCS_GYRO_RAW_DATA_SIZE_BYTES },
+    { .cmd = ADCS_GYRO_GET_ODR,                      .name = "GYRO_GET_ODR",                  .isGet = 1, .valueLen = 0, .responseLen = 1 },
+    { .cmd = ADCS_GYRO_GET_LP_BANDWIDTH,             .name = "GYRO_GET_LP_BANDWIDTH",         .isGet = 1, .valueLen = 0, .responseLen = 1 },
+    { .cmd = ADCS_GYRO_GET_HP_BANDWIDTH,             .name = "GYRO_GET_HP_BANDWIDTH",         .isGet = 1, .valueLen = 0, .responseLen = 1 },
+    { .cmd = ADCS_GYRO_GET_HP_MODE,                  .name = "GYRO_GET_HP_MODE",              .isGet = 1, .valueLen = 0, .responseLen = 1 },
+    { .cmd = ADCS_GYRO_GET_HP_REFERENCE_VALUE,       .name = "GYRO_GET_HP_REFERENCE_VALUE",   .isGet = 1, .valueLen = 0, .responseLen = 1 },
+    { .cmd = ADCS_GYRO_GET_FILTER_PATH,              .name = "GYRO_GET_FILTER_PATH",          .isGet = 1, .valueLen = 0, .responseLen = 1 },
+    { .cmd = ADCS_MAGNETOMETER_GET_MEASUREMENT,      .name = "MAGNETOMETER_GET_MEASUREMENT",  .isGet = 1, .valueLen = 0, .responseLen = ADCS_MAGNETOMETER_RAW_DATA_SIZE_BYTES },
+    // Thruster telemetry has no documented length in this repo, so only the ACK is checked.
+    { .cmd = ADCS_THRUSTER_REQUEST_TELEMETRY,        .name = "THRUSTER_REQUEST_TELEMETRY",    .isGet = 1, .valueLen = 0, .responseLen = 0 },
+};
+
+// Response payload buffer. Commands are issued one at a time, so a shared static buffer keeps the
+// 164 byte sun sensor read off the test task's stack.
+static uint8_t adcsTestRxBuf[ADCS_SUN_SENSOR_DATA_SIZE];
+
+// Issues a single ADCS command, validates the ACK and the echoed value byte and reads any payload.
+// Prints a debug message on any NACK or unexpected reply.
+// @return true if the command was executed without any protocol error.
+static bool adcsTestIssueCommand(const adcsTestCmd_t *entry) {
+    char msg[ADCS_TEST_MSG_SIZE];
+    uint8_t cmd = (uint8_t) entry->cmd;
+    uint8_t ack = 0;
+    uint8_t value;
+    uint8_t echo = 0;
+
+    // SPI resync is a driver utility, not a command/ACK exchange.
+    if (entry->cmd == ADCS_SYNC_SPI) {
+        AdcsDriverError_t status = adcsSyncSpi();
+        if (status != ADCS_DRIVER_NO_ERROR) {
+            snprintf(msg, sizeof(msg), "ADCS test: cmd %u (%s) failed (status %d)\n",
+                     (unsigned) cmd, entry->name, (int) status);
+            printToTerminal(msg);
+            return false;
+        }
+        return true;
+    }
+
+    // Send the command byte, then read the ACK/NACK reply.
+    adcsTxRx(&cmd, 1, NULL, 0);
+    vTaskDelay(pdMS_TO_TICKS(ADCS_TEST_ACK_DELAY_MS));
+    adcsTxRx(NULL, 0, &ack, 1);
+
+    if (ack == ADCS_NACK) {
+        snprintf(msg, sizeof(msg), "ADCS test: cmd %u (%s) NACK (0x%02X)\n",
+                 (unsigned) cmd, entry->name, (unsigned) ack);
+        printToTerminal(msg);
+        return false;
+    }
+    if (ack != cmd) {
+        snprintf(msg, sizeof(msg), "ADCS test: cmd %u (%s) bad ACK (0x%02X)\n",
+                 (unsigned) cmd, entry->name, (unsigned) ack);
+        printToTerminal(msg);
+        return false;
+    }
+
+    // Commands carrying a value expect the ADCS to echo that value back.
+    for (uint8_t i = 0; i < entry->valueLen; i++) {
+        value = (uint8_t) (ADCS_TEST_VALUE + i);
+        adcsTxRx(&value, 1, NULL, 0);
+        vTaskDelay(pdMS_TO_TICKS(ADCS_TEST_ACK_DELAY_MS));
+        echo = 0;
+        adcsTxRx(NULL, 0, &echo, 1);
+        if (echo != value) {
+            snprintf(msg, sizeof(msg), "ADCS test: cmd %u (%s) value 0x%02X echo mismatch (0x%02X)\n",
+                     (unsigned) cmd, entry->name, (unsigned) value, (unsigned) echo);
+            printToTerminal(msg);
+            return false;
+        }
+    }
+
+    // Get commands return a payload after the ACK. The contents are not validated here.
+    if (entry->responseLen > 0) {
+        adcsTxRx(NULL, 0, adcsTestRxBuf, entry->responseLen);
+    }
+    return true;
+}
+
 void vTestAdcsDriver(void * pvParameters){
-    int status = 0;
-    int misses = 0;
-    int lockout = 1;
-    uint8_t *buf[6];
-    uint8_t buf_Rx1[32];
-    uint8_t sensorResponse[7];
-    unsigned char gyroAdd = 22;
-    unsigned char magAdd = 24;
-    char* test1 = "SUNSENSOR1";
-    char* test2 = "SUNSENSOR2";
+    char msg[ADCS_TEST_MSG_SIZE];
+    const size_t cmdCount = sizeof(adcsTestCmds) / sizeof(adcsTestCmds[0]);
+    uint32_t sweep = 0;
+
+    printToTerminal("ADCS driver interface test started\n");
 
     while(1){
-//        talkToWheels();
-        vTaskDelay(200);
-//        status = pingAdcs();
+        // Pass 0 sweeps the set/action commands, pass 1 sweeps the get commands.
+        for (uint8_t isGet = 0; isGet < 2; isGet++) {
+            snprintf(msg, sizeof(msg), "ADCS test sweep %lu: %s commands\n",
+                     (unsigned long) sweep, (isGet == 0) ? "set" : "get");
+            printToTerminal(msg);
 
-        adcsArbCommand(gyroAdd, sensorResponse[1], 6);
-        sensorResponse[0] = gyroAdd;
-//        custom_MSS_UART_polled_tx_string(&g_mss_uart0, gyroAdd, 1);
-        custom_MSS_UART_polled_tx_string(&g_mss_uart0, sensorResponse, 7);
-        vTaskDelay(10);
-        adcsArbCommand(magAdd, sensorResponse[1], 6);
-//        custom_MSS_UART_polled_tx_string(&g_mss_uart0, magAdd, 1);
-        sensorResponse[0] = magAdd;
-        custom_MSS_UART_polled_tx_string(&g_mss_uart0, sensorResponse, 7);
-        vTaskDelay(10);
+            for (size_t i = 0; i < cmdCount; i++) {
+                if (adcsTestCmds[i].isGet != isGet) {
+                    continue;
+                }
+                adcsTestIssueCommand(&adcsTestCmds[i]);
+                vTaskDelay(pdMS_TO_TICKS(ADCS_TEST_CMD_DELAY_MS));
+            }
+        }
 
-//        sendDataPacket(buf_Rx1, rxPacket.data[2], 0x10);
-//        custom_MSS_UART_polled_tx_string(&g_mss_uart0, test1, strlen(test1));
-//        custom_MSS_UART_polled_tx_string(&g_mss_uart0, (char*) &sunSensorResponse, 164);
-
-//        vTaskDelay(10);
-
-//        adcsArbCommand(16, sunSensorResponse, 4);
-//        adcsArbCommand(19, sunSensorResponse, 164);
-
-        //        sendDataPacket(buf_Rx1, rxPacket.data[2], 0x10);
-//        custom_MSS_UART_polled_tx_string(&g_mss_uart0, test2, strlen(test2));
-//        custom_MSS_UART_polled_tx_string(&g_mss_uart0, (char*) &sunSensorResponse, 164);
-//        if(status != ADCS_DRIVER_NO_ERROR) {
-//            misses++;
-//        } else {
-//            ADCSPingStatus = PING_FOUND;
-//            misses = 0;
-//        }
-//
-//        if(misses > 4) {
-//            misses = 4;
-//            ADCSPingStatus = PING_LOST;
-//        }
-
-//        adcsArbCommand(0x02, buf_Rx1, 0x0D);
-//        logADCSTelem(buf_Rx1, 0x0D);
-//        logMessage("\n");
-//
-//        adcsArbCommand(0x03, buf_Rx1, 0x0B);
-//        logADCSTelem(buf_Rx1, 0x0B);
-//        logMessage("\n");
-//
-//
-//        adcsArbCommand(0x07, buf_Rx1, 0x03);
-//        logADCSTelem(buf_Rx1, 0x03);
-//        logMessage("\n");
-//
-//
-//        adcsArbCommand(0x04, buf_Rx1, 0x15);
-//        logADCSTelem(buf_Rx1, 0x15);
-//        logMessage("\n");
-//
-//        adcsArbCommand(0x06, buf_Rx1, 0x05);
-//        logADCSTelem(buf_Rx1, 0x05);
-//        logMessage("\n");
-
-//        vTaskDelay(1000);
+        sweep++;
+        vTaskDelay(pdMS_TO_TICKS(ADCS_TEST_SWEEP_DELAY_MS));
     }
 
 
