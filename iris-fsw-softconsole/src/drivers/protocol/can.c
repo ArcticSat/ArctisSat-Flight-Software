@@ -20,7 +20,7 @@
 #include "drivers_config/sys_config/sys_config_mss_clocks.h"
 
 #include "tasks/telemetry.h"
-#include "drivers/oem719_driver.h"
+#include "drivers/device/oem719_driver.h"
 
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
 // DEFINITIONS AND MACROS

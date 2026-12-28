@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 #include "drivers/protocol/can.h"
-#include "drivers/oem719_driver.h"
+#include "drivers/device/oem719_driver.h"
 
 /**
  * Result structure for the OEM719 CAN communication test.
