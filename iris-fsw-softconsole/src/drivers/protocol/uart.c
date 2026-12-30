@@ -34,10 +34,10 @@
 
 
 /* Application includes. */
+#include "board_definitions.h"
 #include "drivers/protocol/uart.h"
 #include "version.h"
 #include "drivers/software_update_driver.h"
-#include "tests/st16_test.h"
 
 #define UART_BUFFER_SIZE	256
 #define REPLY_QUEUE_SIZE	5
@@ -81,8 +81,9 @@ void vInitializeUARTs(uint32_t ulBaud0)
     NVIC_SetPriority( xUART1_IRQ, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY );
 
 
-	/* Set the UART Rx notification function to trigger after a single byte is received. */
-	MSS_UART_set_rx_handler(&g_mss_uart0, prvUARTRxNotificationHandler, MSS_UART_FIFO_SINGLE_BYTE );
+	/* Set the comms UART Rx notification function to trigger after a single byte is received.
+	 * The star tracker's UART is set up by rs485_init(). */
+	MSS_UART_set_rx_handler(COMMS_UART, prvUARTRxNotificationHandler, MSS_UART_FIFO_SINGLE_BYTE );
 }
 
 void vTaskUARTBridge(void *pvParameters)
@@ -113,10 +114,6 @@ void vTaskUARTBridge(void *pvParameters)
 				*uxUnreadBytes -= *uxUnreadBytes;
 			}
 			taskEXIT_CRITICAL();
-		}
-
-		if ((my_uart == &g_mss_uart0) && (uxBytesRead > 0)) {
-		            st16_test_rx(copied_buffer, uxBytesRead);
 		}
 
 		/* Echo back all data to the terminal */

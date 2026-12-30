@@ -1,42 +1,35 @@
 #include "drivers/ST_16_driver.h"
 
+#include <FreeRTOS-Kernel/include/FreeRTOS.h>
+#include <FreeRTOS-Kernel/include/task.h>
+
 #include <string.h>
 
-/* ------- Static module variables ------- */
-static void (*hw_send)(const uint8_t *buf, size_t len) = NULL;
-static st_driver_t *active_driver = NULL;
-
-/* Forward declaration of internal callback */
-static void on_nsp_message(const nsp_message_t *msg);
+/* The ICD does not say how long the application takes to start */
+#define APP_START_ATTEMPTS   10
+#define APP_START_RETRY_MS   100
 
 /* ------- Initialisation ------- */
-void st_init(st_driver_t *drv,
-             uint8_t my_addr,
-             uint8_t supervisor_addr,
-             uint8_t functional_addr,
-             void (*send_func)(const uint8_t *buf, size_t len),
-             void (*reply_callback)(const nsp_message_t *msg))
+static void set_address(st_driver_t *drv, uint8_t supervisor_addr)
 {
-    drv->my_nsp_addr         = my_addr;
-    drv->st_supervisor_addr  = supervisor_addr;
-    drv->st_functional_addr  = functional_addr;
-    drv->reply_callback      = reply_callback;
+    drv->st_supervisor_addr = supervisor_addr;
+    drv->st_functional_addr = supervisor_addr + 1;
+}
+
+void st_init(st_driver_t *drv, rs485_port_t *port,
+             uint8_t my_addr, uint8_t supervisor_addr)
+{
+    drv->port        = port;
+    drv->my_nsp_addr = my_addr;
+    drv->last_sent   = false;
+    set_address(drv, supervisor_addr);
     nsp_slip_decoder_init(&drv->slip_dec);
-    hw_send = send_func;
-    active_driver = drv;
 }
 
-void st_process_rx_bytes(st_driver_t *drv, const uint8_t *data, size_t len)
+/* ------- Sending commands and receiving replies ------- */
+static bool send_to_port(void *context, const uint8_t *buf, size_t len)
 {
-    nsp_slip_process_bytes(&drv->slip_dec, data, len, on_nsp_message);
-}
-
-/* ------- Generic internal command builder ------- */
-static void send_nsp(uint8_t dest, uint8_t src, uint8_t control,
-                     const uint8_t *data, uint16_t len)
-{
-    if (hw_send)
-        nsp_slip_send(dest, src, control, data, len, hw_send);
+    return rs485_write((rs485_port_t *)context, buf, len);
 }
 
 void st_send_command(st_driver_t *drv,
@@ -47,14 +40,83 @@ void st_send_command(st_driver_t *drv,
     uint8_t control = (uint8_t)(cmd & NSP_CTRL_CMD_MASK);
     if (poll)
         control |= NSP_CTRL_PF;
-    send_nsp(dest, drv->my_nsp_addr, control, data, data_len);
+
+    rs485_flush_rx(drv->port);
+    nsp_slip_decoder_init(&drv->slip_dec);
+
+    drv->last_dest = dest;
+    drv->last_cmd  = control & NSP_CTRL_CMD_MASK;
+    drv->last_sent = nsp_slip_send(dest, drv->my_nsp_addr, control, data, data_len,
+                                   send_to_port, drv->port);
 }
 
-/* ------- Callback from SLIP decoder ------- */
-static void on_nsp_message(const nsp_message_t *msg)
+static bool is_expected_reply(const st_driver_t *drv, const nsp_message_t *msg)
 {
-    if (active_driver && active_driver->reply_callback)
-        active_driver->reply_callback(msg);
+    return msg->src == drv->last_dest &&
+           msg->dest == drv->my_nsp_addr &&
+           (msg->control & NSP_CTRL_CMD_MASK) == drv->last_cmd;
+}
+
+st_status_t st_wait_reply(st_driver_t *drv, nsp_message_t *reply, uint32_t timeout_ms)
+{
+    const TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
+    const TickType_t start = xTaskGetTickCount();
+    TickType_t elapsed = 0;
+    uint8_t b;
+
+    if (!drv->last_sent)
+        return ST_ERR_TX;
+
+    /* Read one byte at a time, so that a following message stays in the port's buffer */
+    while (elapsed <= timeout && rs485_read(drv->port, &b, 1, timeout - elapsed) == 1) {
+        if (nsp_slip_decode_byte(&drv->slip_dec, b, reply) && is_expected_reply(drv, reply))
+            return (reply->control & NSP_CTRL_ACK) ? ST_OK : ST_ERR_NACK;
+        elapsed = xTaskGetTickCount() - start;
+    }
+    return ST_ERR_TIMEOUT;
+}
+
+st_status_t st_find_address(st_driver_t *drv, uint32_t timeout_ms)
+{
+    static const uint8_t addresses[] = { ST_SUPERVISOR_ADDR_RX0_TX1, ST_SUPERVISOR_ADDR_RX1_TX0 };
+    const uint8_t original = drv->st_supervisor_addr;
+    st_status_t status = ST_ERR_TIMEOUT;
+    nsp_message_t reply;
+
+    for (size_t i = 0; i < sizeof(addresses); i++) {
+        set_address(drv, addresses[i]);
+        st_ping(drv, drv->st_supervisor_addr);
+        status = st_wait_reply(drv, &reply, timeout_ms);
+        if (status == ST_OK)
+            return ST_OK;
+    }
+    set_address(drv, original);
+    return status;
+}
+
+st_status_t st_start_application(st_driver_t *drv, uint32_t timeout_ms)
+{
+    nsp_message_t reply;
+
+    /* READ TIME is rejected by the bootloader but accepted by the application (Table 29) */
+    st_read_time(drv);
+    st_status_t status = st_wait_reply(drv, &reply, timeout_ms);
+    if (status != ST_ERR_NACK)
+        return status;
+
+    st_init_run(drv, drv->st_supervisor_addr, ST_SUPERVISOR_APP_ADDR);
+    status = st_wait_reply(drv, &reply, timeout_ms);
+    if (status != ST_OK)
+        return status;
+
+    for (int i = 0; i < APP_START_ATTEMPTS; i++) {
+        vTaskDelay(pdMS_TO_TICKS(APP_START_RETRY_MS));
+        st_read_time(drv);
+        status = st_wait_reply(drv, &reply, timeout_ms);
+        if (status == ST_OK)
+            break;
+    }
+    return status;
 }
 
 /* ------- Convenience wrappers ------- */
@@ -157,7 +219,7 @@ void st_write_keps(st_driver_t *drv,
                    float e, float i, float raan, float argp,
                    float mean_motion, const uint8_t time_perigee[7])
 {
-    uint8_t data[26];
+    uint8_t data[27];
     /* Floats in little-endian */
     memcpy(&data[0],  &e, 4);
     memcpy(&data[4],  &i, 4);
@@ -165,5 +227,5 @@ void st_write_keps(st_driver_t *drv,
     memcpy(&data[12], &argp, 4);
     memcpy(&data[16], &mean_motion, 4);
     memcpy(&data[20], time_perigee, 7);  /* 56-bit time */
-    st_send_command(drv, drv->st_supervisor_addr, ST_CMD_WRITE_KEPS, data, 27, true);
+    st_send_command(drv, drv->st_supervisor_addr, ST_CMD_WRITE_KEPS, data, sizeof(data), true);
 }

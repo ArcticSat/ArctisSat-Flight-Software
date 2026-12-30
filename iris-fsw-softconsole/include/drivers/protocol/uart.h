@@ -19,6 +19,7 @@
 
 #include "drivers/mss_uart/mss_uart.h"
 
+/* Data received on COMMS_UART (see board_definitions.h), which used to be UART 0. */
 volatile uint8_t uart0buffer[256];
 volatile size_t uxUART0UnreadBytes;
 

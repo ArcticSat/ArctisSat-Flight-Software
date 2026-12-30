@@ -12,6 +12,7 @@
 
 #include "application/adcs.h"
 #include "application/application.h"
+#include "board_definitions.h"
 #include "csp/interfaces/csp_if_can.h"
 #include "drivers/protocol/uart.h"
 #include "tasks/csp_server.h"
@@ -98,7 +99,7 @@ int build_ccsds_data_packet(uint8_t *out_buf, uint16_t type, uint8_t *data, uint
     uint16_t ccsds_len  = packet_len + 1; // Length field = (data_bytes - 1)
 
     // --- PRIMARY HEADER ---
-    uint16_t packet_id;
+    uint16_t packet_id = 0;
     // Byte 0-1: Packet ID
     packet_id |= (CCSDS_VERSION & 0x7) << 13;           // version (3 bits)
     packet_id |= (CCSDS_TYPE_TM & 0x1) << 12;           // type    (1 bit)
@@ -199,7 +200,7 @@ void commsTransmitterTask() {
     if (xQueueReceive(commsTxQueue, &packet, portMAX_DELAY) == pdTRUE) {
       vTaskSuspendAll();
       int sendLen = build_ccsds_data_packet(buf, packet->type, (uint8_t*)packet->data, packet->len);
-      custom_MSS_UART_polled_tx_string(&g_mss_uart0, buf, sendLen);
+      custom_MSS_UART_polled_tx_string(COMMS_UART, buf, sendLen);
       vPortFree(packet);
       xTaskResumeAll();
     }
@@ -384,7 +385,7 @@ void sendRawData(uint8_t* data, uint16_t type, int len) {
 
 void printToTerminal(char* msg) {
   if (preRtosPrintRaw) {
-    custom_MSS_UART_polled_tx_string(&g_mss_uart0, (const uint8_t*)msg,
+    custom_MSS_UART_polled_tx_string(COMMS_UART, (const uint8_t*)msg,
                                      strlen(msg));
     return;
   }

@@ -7,36 +7,22 @@
 #ifndef DRIVERS_ST16_TEST_H
 #define DRIVERS_ST16_TEST_H
 
-#include <stdint.h>
 #include <stdbool.h>
-#include <stddef.h>
 
 /*
- * Initialize the ST-16 test driver.
- *
- * This creates the reply queue and tx mutex, and initializes the ST-16
- * driver using the UART RS485 send wrapper.
- *
- * Returns true on success.
+ * Everything the test has printed, for reading with a debugger when the
+ * debug console is not available. NULL until the test has started.
  */
-bool st16_test_init(void);
+extern char *st16_test_log;
 
 /*
- * Feed received UART bytes into the ST-16 SLIP decoder.
- *
- * Call this from your UART RX task / bridge task whenever bytes are
- * received from the ST-16 UART / RS485 port.
- */
-void st16_test_rx(const uint8_t *data, size_t len);
-
-/*
- * Run the basic ST-16 communication test.
+ * Run the basic ST-16 communication test on STAR_TRACKER_UART.
  *
  * run_optional_commands:
  *  false: run safe basic commands only.
- *  true:  also run GO / COMBINATION using the placeholder values in st16_test.c.
+ *  true:  also run GO / COMBINATION, which take an image and process it.
  *
- * Returns true if all executed tests received valid replies.
+ * Returns true if the star tracker accepted every command.
  */
 bool st16_test_run(bool run_optional_commands);
 

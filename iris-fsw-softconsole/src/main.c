@@ -57,6 +57,7 @@
 
 /* Application includes. */
 #include "main.h"
+#include "board_definitions.h"
 #include "taskhandles.h"
 #include "drivers/protocol/can.h"
 #include "application/cdh.h"
@@ -691,10 +692,10 @@ void vApplicationStackOverflowHook(TaskHandle_t pxTask, char *pcTaskName) {
     //    getLastRebootReason(&reason);
     //    setLastRebootReason(REBOOT_STACK_OVERFLOW | reason);
     // taskDISABLE_INTERRUPTS();
-    custom_MSS_UART_polled_tx_string(&g_mss_uart0,
+    custom_MSS_UART_polled_tx_string(COMMS_UART,
             (const uint8_t*) "Stack Overflow! ",
             strlen("Stack Overflow! ") + 1);
-    custom_MSS_UART_polled_tx_string(&g_mss_uart0, (const uint8_t*) pcTaskName,
+    custom_MSS_UART_polled_tx_string(COMMS_UART, (const uint8_t*) pcTaskName,
             strlen(pcTaskName) + 1);
     // restart the task that overflowed
     for (;;)

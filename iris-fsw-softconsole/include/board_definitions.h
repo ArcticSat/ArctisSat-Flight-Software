@@ -12,6 +12,7 @@
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
 // INCLUDES
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
+#include "drivers/mss_uart/mss_uart.h"
 #include "drivers/protocol/spi.h"
 
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -61,6 +62,10 @@
 #define RADIO_SS_PIN   MSS_GPIO_11
 #define MRAM0_SS_PIN   MSS_GPIO_12
 #define ADCS_SS_PIN    MSS_GPIO_13
+
+// UART definitions
+#define STAR_TRACKER_UART  (&g_mss_uart0)  // UART_TX/UART_RX: full-duplex RS-485 transceiver U18.
+#define COMMS_UART         (&g_mss_uart1)  // RS-485-TX/RS-485-RX: half-duplex RS-485 transceiver U17. Also the debug console.
 
 #define PROGRAM_FLASH_SPI_CORE  MSS_SPI_0
 #define PROGRAM_FLASH_WP_PIN    MSS_GPIO_16

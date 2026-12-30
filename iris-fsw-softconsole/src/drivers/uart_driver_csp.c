@@ -6,6 +6,7 @@
  */
 
 
+#include "board_definitions.h"
 #include "drivers/uart_driver_csp.h"
 #include "drivers/protocol/uart.h"
 
@@ -15,5 +16,5 @@ csp_kiss_handle_t uartHandle = {0};
 
 void uartPutChar(char c){
 
-    prvUARTSend(&g_mss_uart0, &c, 1);
+    prvUARTSend(COMMS_UART, &c, 1);
 }
