@@ -1,6 +1,6 @@
 //////////////////////////////////////////////////////////////////////
-// Created by SmartDesign Sat Dec 17 19:50:16 2022
-// Version: 2022.2 2022.2.0.10
+// Created by SmartDesign Thu Dec 31 14:38:23 2026
+// Version: 2025.2 2025.2.0.14
 //////////////////////////////////////////////////////////////////////
 
 `timescale 1ns / 100ps
@@ -15,6 +15,7 @@ module MSS_C0(
     FLASH1_SPI_MISO,
     FLASH2_MISO,
     MMUART_0_RXD_F2M,
+    MMUART_1_RXD_F2M,
     MRAM1_MISO,
     MRAM2_SPI_MISO,
     RTC_SPI_MISO,
@@ -41,6 +42,7 @@ module MSS_C0(
     GPIO_8_M2F,
     GPIO_9_M2F,
     MMUART_0_TXD_M2F,
+    MMUART_1_TXD_M2F,
     MRAM1_CS,
     MRAM1_HOLDn,
     MRAM1_MOSI,
@@ -71,6 +73,7 @@ input  DEVRST_N;
 input  FLASH1_SPI_MISO;
 input  FLASH2_MISO;
 input  MMUART_0_RXD_F2M;
+input  MMUART_1_RXD_F2M;
 input  MRAM1_MISO;
 input  MRAM2_SPI_MISO;
 input  RTC_SPI_MISO;
@@ -99,6 +102,7 @@ output GPIO_5_M2F;
 output GPIO_8_M2F;
 output GPIO_9_M2F;
 output MMUART_0_TXD_M2F;
+output MMUART_1_TXD_M2F;
 output MRAM1_CS;
 output MRAM1_HOLDn;
 output MRAM1_MOSI;
@@ -202,6 +206,8 @@ wire          GPIO_8_M2F_net_0;
 wire          GPIO_9_M2F_net_0;
 wire          MMUART_0_RXD_F2M;
 wire          MMUART_0_TXD_M2F_net_0;
+wire          MMUART_1_RXD_F2M;
+wire          MMUART_1_TXD_M2F_net_0;
 wire   [0:0]  MRAM1_CS_net_0;
 wire          MRAM1_HOLDn_net_0;
 wire          MRAM1_MISO;
@@ -277,6 +283,7 @@ wire          ADC_SCK_net_1;
 wire          ADC_MOSI_net_1;
 wire          ADC_CS_net_1;
 wire          FLASH2_MOSI_net_1;
+wire          MMUART_1_TXD_M2F_net_1;
 wire   [1:1]  SPISS_slice_0;
 wire   [2:2]  SPISS_slice_1;
 wire   [3:3]  SPISS_slice_2;
@@ -485,6 +492,8 @@ assign ADC_CS_net_1           = ADC_CS_net_0[0];
 assign ADC_CS                 = ADC_CS_net_1;
 assign FLASH2_MOSI_net_1      = FLASH2_MOSI_net_0;
 assign FLASH2_MOSI            = FLASH2_MOSI_net_1;
+assign MMUART_1_TXD_M2F_net_1 = MMUART_1_TXD_M2F_net_0;
+assign MMUART_1_TXD_M2F       = MMUART_1_TXD_M2F_net_1;
 //--------------------------------------------------------------------
 // Slices assignments
 //--------------------------------------------------------------------
@@ -615,47 +624,47 @@ assign CoreAPB3_C0_0_APBmslave6_PRDATA_0_7to0 = CoreAPB3_C0_0_APBmslave6_PRDATA[
 //--------CoreAPB3_C0
 CoreAPB3_C0 CoreAPB3_C0_0(
         // Inputs
-        .PADDR     ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PADDR ),
         .PSEL      ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PSELx ),
         .PENABLE   ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PENABLE ),
         .PWRITE    ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PWRITE ),
-        .PWDATA    ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PWDATA ),
-        .PRDATAS0  ( CoreAPB3_C0_0_APBmslave0_PRDATA_0 ),
         .PREADYS0  ( CoreAPB3_C0_0_APBmslave0_PREADY ),
         .PSLVERRS0 ( CoreAPB3_C0_0_APBmslave0_PSLVERR ),
-        .PRDATAS1  ( CoreAPB3_C0_0_APBmslave1_PRDATA_0 ),
         .PREADYS1  ( CoreAPB3_C0_0_APBmslave1_PREADY ),
         .PSLVERRS1 ( CoreAPB3_C0_0_APBmslave1_PSLVERR ),
-        .PRDATAS2  ( CoreAPB3_C0_0_APBmslave2_PRDATA_0 ),
         .PREADYS2  ( CoreAPB3_C0_0_APBmslave2_PREADY ),
         .PSLVERRS2 ( CoreAPB3_C0_0_APBmslave2_PSLVERR ),
-        .PRDATAS3  ( CoreAPB3_C0_0_APBmslave3_PRDATA_0 ),
         .PREADYS3  ( CoreAPB3_C0_0_APBmslave3_PREADY ),
         .PSLVERRS3 ( CoreAPB3_C0_0_APBmslave3_PSLVERR ),
-        .PRDATAS4  ( CoreAPB3_C0_0_APBmslave4_PRDATA_0 ),
         .PREADYS4  ( CoreAPB3_C0_0_APBmslave4_PREADY ),
         .PSLVERRS4 ( CoreAPB3_C0_0_APBmslave4_PSLVERR ),
-        .PRDATAS5  ( CoreAPB3_C0_0_APBmslave5_PRDATA_0 ),
         .PREADYS5  ( CoreAPB3_C0_0_APBmslave5_PREADY ),
         .PSLVERRS5 ( CoreAPB3_C0_0_APBmslave5_PSLVERR ),
-        .PRDATAS6  ( CoreAPB3_C0_0_APBmslave6_PRDATA_0 ),
         .PREADYS6  ( CoreAPB3_C0_0_APBmslave6_PREADY ),
         .PSLVERRS6 ( CoreAPB3_C0_0_APBmslave6_PSLVERR ),
+        .PADDR     ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PADDR ),
+        .PWDATA    ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PWDATA ),
+        .PRDATAS0  ( CoreAPB3_C0_0_APBmslave0_PRDATA_0 ),
+        .PRDATAS1  ( CoreAPB3_C0_0_APBmslave1_PRDATA_0 ),
+        .PRDATAS2  ( CoreAPB3_C0_0_APBmslave2_PRDATA_0 ),
+        .PRDATAS3  ( CoreAPB3_C0_0_APBmslave3_PRDATA_0 ),
+        .PRDATAS4  ( CoreAPB3_C0_0_APBmslave4_PRDATA_0 ),
+        .PRDATAS5  ( CoreAPB3_C0_0_APBmslave5_PRDATA_0 ),
+        .PRDATAS6  ( CoreAPB3_C0_0_APBmslave6_PRDATA_0 ),
         // Outputs
-        .PRDATA    ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PRDATA ),
         .PREADY    ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PREADY ),
         .PSLVERR   ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PSLVERR ),
-        .PADDRS    ( CoreAPB3_C0_0_APBmslave0_PADDR ),
         .PSELS0    ( CoreAPB3_C0_0_APBmslave0_PSELx ),
         .PENABLES  ( CoreAPB3_C0_0_APBmslave0_PENABLE ),
         .PWRITES   ( CoreAPB3_C0_0_APBmslave0_PWRITE ),
-        .PWDATAS   ( CoreAPB3_C0_0_APBmslave0_PWDATA ),
         .PSELS1    ( CoreAPB3_C0_0_APBmslave1_PSELx ),
         .PSELS2    ( CoreAPB3_C0_0_APBmslave2_PSELx ),
         .PSELS3    ( CoreAPB3_C0_0_APBmslave3_PSELx ),
         .PSELS4    ( CoreAPB3_C0_0_APBmslave4_PSELx ),
         .PSELS5    ( CoreAPB3_C0_0_APBmslave5_PSELx ),
-        .PSELS6    ( CoreAPB3_C0_0_APBmslave6_PSELx ) 
+        .PSELS6    ( CoreAPB3_C0_0_APBmslave6_PSELx ),
+        .PRDATA    ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PRDATA ),
+        .PADDRS    ( CoreAPB3_C0_0_APBmslave0_PADDR ),
+        .PWDATAS   ( CoreAPB3_C0_0_APBmslave0_PWDATA ) 
         );
 
 //--------CoreResetP_C0
@@ -894,6 +903,7 @@ MSS_C0_MSS MSS_C0_MSS_0(
         .MSS_INT_F2M            ( MSS_INT_F2M_net_0 ),
         .FIC_0_APB_M_PRDATA     ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PRDATA ),
         .FIC_2_APB_M_PRDATA     ( FIC_2_APB_M_PRDATA_const_net_0 ), // tied to 32'h00000000 from definition
+        .MMUART_1_RXD_F2M       ( MMUART_1_RXD_F2M ),
         // Outputs
         .MMUART_0_TXD_M2F       ( MMUART_0_TXD_M2F_net_0 ),
         .GPIO_0_M2F             ( GPIO_0_M2F_net_0 ),
@@ -928,6 +938,7 @@ MSS_C0_MSS MSS_C0_MSS_0(
         .FIC_0_APB_M_PWDATA     ( MSS_C0_MSS_0_FIC_0_APB_MASTER_PWDATA ),
         .FIC_2_APB_M_PADDR      (  ),
         .FIC_2_APB_M_PWDATA     (  ),
+        .MMUART_1_TXD_M2F       ( MMUART_1_TXD_M2F_net_0 ),
         // Inouts
         .SPI_0_CLK              ( FLASH2_SCK ),
         .SPI_0_SS0              ( FLASH2_CS ) 

@@ -141,15 +141,26 @@ static void prvUARTRxNotificationHandler( mss_uart_instance_t *pxUART )
 
 	/* Read the UART's FIFO */
 //	uxNumBytesRecvd = MSS_UART_get_rx(pxUART, target_buffer + *uxUnreadBytes, sizeof(target_buffer));
-	uxNumBytesRecvd = MSS_UART_get_rx(pxUART,
-	                                  (uint8_t *)target_buffer + *uxUnreadBytes,
-	                                  sizeof(uart0buffer) - *uxUnreadBytes);
-	if( uxNumBytesRecvd )
+	if( *uxUnreadBytes < sizeof(uart0buffer) )
 	{
+		uxNumBytesRecvd = MSS_UART_get_rx(pxUART,
+		                                  (uint8_t *)target_buffer + *uxUnreadBytes,
+		                                  sizeof(uart0buffer) - *uxUnreadBytes);
+
 		/* Increment the number of unread bytes available */
 		*uxUnreadBytes += uxNumBytesRecvd;
+	}
+	else
+	{
+		/* The buffer is full, so discard the data. The FIFO must still be emptied, because
+		 * the UART keeps interrupting until it is, which would stop everything else. */
+		uint8_t ucDiscarded[16];
+		uxNumBytesRecvd = MSS_UART_get_rx(pxUART, ucDiscarded, sizeof(ucDiscarded));
+	}
 
-		/* Notify the receiving task */
+	if( uxNumBytesRecvd )
+	{
+		/* Notify the receiving task, even if the data was discarded, so that it empties the buffer */
 		if( xTaskToNotify != NULL ) {
 		    vTaskNotifyGiveFromISR(xTaskToNotify, &xHigherPriorityTaskWoken);
 //		    portYIELD_FROM_ISR( xHigherPriorityTaskWoken );

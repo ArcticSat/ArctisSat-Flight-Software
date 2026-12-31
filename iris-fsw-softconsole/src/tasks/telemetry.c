@@ -315,6 +315,27 @@ int printf(const char *fmt, ...)
     return (len >= (int)sizeof(str)) ? ((int)sizeof(str) - 1) : len;
 }
 
+// The compiler replaces printf("text\n") with puts("text") and printf("\n") with putchar('\n'). The C library's versions
+// print nothing in this build, so they are replaced here. They must not use printf(), which could be turned back into them.
+int puts(const char *text)
+{
+    char str[256];
+    int len = snprintf(str, sizeof(str), "%s\n", text);
+
+    if (len > 0) {
+        printToTerminal(str);
+    }
+    return len;
+}
+
+int (putchar)(int c)
+{
+    char str[2] = { (char)c, '\0' };
+
+    printToTerminal(str);
+    return (unsigned char)c;
+}
+
 int is_csp_up()
 {
 

@@ -164,6 +164,19 @@ set_io MMUART_0_TXD_M2F  \
     -fixed yes           \
     -DIRECTION OUTPUT
 
+set_io MMUART_1_RXD_F2M  \
+    -iostd LVCMOS25      \
+    -RES_PULL Up          \
+    -pinname 37          \
+    -fixed yes           \
+    -DIRECTION INPUT
+
+set_io MMUART_1_TXD_M2F  \
+    -iostd LVCMOS25      \
+    -pinname 36          \
+    -fixed yes           \
+    -DIRECTION OUTPUT
+
 
 set_io MRAM1_CS        \
     -pinname 20        \

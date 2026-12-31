@@ -1,6 +1,6 @@
 //////////////////////////////////////////////////////////////////////
-// Created by SmartDesign Tue Oct 25 00:20:06 2022
-// Version: 2022.1 2022.1.0.10
+// Created by SmartDesign Thu Dec 31 14:38:22 2026
+// Version: 2025.2 2025.2.0.14
 //////////////////////////////////////////////////////////////////////
 
 `timescale 1ns / 100ps
@@ -19,6 +19,7 @@ module MSS_C0_MSS(
     MCCC_CLK_BASE,
     MCCC_CLK_BASE_PLL_LOCK,
     MMUART_0_RXD_F2M,
+    MMUART_1_RXD_F2M,
     MSS_INT_F2M,
     MSS_RESET_N_F2M,
     SPI_0_DI,
@@ -54,6 +55,7 @@ module MSS_C0_MSS(
     GPIO_8_M2F,
     GPIO_9_M2F,
     MMUART_0_TXD_M2F,
+    MMUART_1_TXD_M2F,
     MSS_RESET_N_M2F,
     SPI_0_DO,
     // Inouts
@@ -75,6 +77,7 @@ input         M3_RESET_N;
 input         MCCC_CLK_BASE;
 input         MCCC_CLK_BASE_PLL_LOCK;
 input         MMUART_0_RXD_F2M;
+input         MMUART_1_RXD_F2M;
 input  [15:0] MSS_INT_F2M;
 input         MSS_RESET_N_F2M;
 input         SPI_0_DI;
@@ -112,6 +115,7 @@ output        GPIO_5_M2F;
 output        GPIO_8_M2F;
 output        GPIO_9_M2F;
 output        MMUART_0_TXD_M2F;
+output        MMUART_1_TXD_M2F;
 output        MSS_RESET_N_M2F;
 output        SPI_0_DO;
 //--------------------------------------------------------------------
@@ -164,6 +168,8 @@ wire          MCCC_CLK_BASE;
 wire          MCCC_CLK_BASE_PLL_LOCK;
 wire          MMUART_0_RXD_F2M;
 wire          MMUART_0_TXD_M2F_net_0;
+wire          MMUART_1_RXD_F2M;
+wire          MMUART_1_TXD_M2F_net_0;
 wire          MSS_ADLIB_INST_SPI0_SCK_USBA_XCLK_OE;
 wire          MSS_ADLIB_INST_SPI0_SCK_USBA_XCLK_OUT;
 wire          MSS_ADLIB_INST_SPI0_SDO_USBA_STP_MGPIO6A_OE;
@@ -209,6 +215,7 @@ wire          GPIO_17_M2F_net_1;
 wire          GPIO_18_M2F_net_1;
 wire          GPIO_19_M2F_net_1;
 wire          SPI_0_DO_0_net_0;
+wire          MMUART_1_TXD_M2F_net_1;
 wire   [31:0] FIC_0_APB_MASTER_PADDR_net_0;
 wire   [31:0] FIC_0_APB_MASTER_PWDATA_net_0;
 wire   [15:2] FIC_2_APB_MASTER_0_PADDR_net_0;
@@ -346,6 +353,8 @@ assign GPIO_19_M2F_net_1                = GPIO_19_M2F_net_0;
 assign GPIO_19_M2F                      = GPIO_19_M2F_net_1;
 assign SPI_0_DO_0_net_0                 = SPI_0_DO_0;
 assign SPI_0_DO                         = SPI_0_DO_0_net_0;
+assign MMUART_1_TXD_M2F_net_1           = MMUART_1_TXD_M2F_net_0;
+assign MMUART_1_TXD_M2F                 = MMUART_1_TXD_M2F_net_1;
 assign FIC_0_APB_MASTER_PADDR_net_0     = FIC_0_APB_MASTER_PADDR;
 assign FIC_0_APB_M_PADDR[31:0]          = FIC_0_APB_MASTER_PADDR_net_0;
 assign FIC_0_APB_MASTER_PWDATA_net_0    = FIC_0_APB_MASTER_PWDATA;
@@ -361,7 +370,7 @@ assign FIC_2_APB_M_PWDATA[31:0]         = FIC_2_APB_MASTER_0_PWDATA_net_0;
 MSS_010 #( 
         .ACT_UBITS         ( 56'hFFFFFFFFFFFFFF ),
         .DDR_CLK_FREQ      ( 128.0 ),
-        .INIT              ( 1438'h00000000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000001203610300003000000000000000000000000000000000F00000000F000000000000000000000000000000007FFFFFFFB000001007C35C00008800609080208003FFFFE4000000000020000000000F0F01C000001825744010842108421000001FE34001FF80000004000000000200D1007FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF ),
+        .INIT              ( 1438'h0000000000000030000000000000000000000C000000000000000000000000000000000000000000000000000000000001203610300003000000000000000000000000000000000F00000000F000000000000000000000000000000007FFFFFFFB000001007C35C00008800609080208003FFFFE4000000000020000000000F0F01C000001825704010842108421000001FE34001FF80000004000000000200D1007FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF ),
         .MEMORYFILE        ( "ENVM_init.mem" ),
         .RTC_MAIN_XTL_FREQ ( 0.0 ),
         .RTC_MAIN_XTL_MODE ( "" ) )
@@ -457,7 +466,7 @@ MSS_ADLIB_INST(
         .MMUART1_DSR_F2H_SCP                     ( VCC_net ), // tied to 1'b1 from definition
         .MMUART1_RI_F2H_SCP                      ( VCC_net ), // tied to 1'b1 from definition
         .MMUART1_RTS_F2H_SCP                     ( VCC_net ), // tied to 1'b1 from definition
-        .MMUART1_RXD_F2H_SCP                     ( VCC_net ), // tied to 1'b1 from definition
+        .MMUART1_RXD_F2H_SCP                     ( MMUART_1_RXD_F2M ),
         .MMUART1_SCK_F2H_SCP                     ( VCC_net ), // tied to 1'b1 from definition
         .MMUART1_TXD_F2H_SCP                     ( VCC_net ), // tied to 1'b1 from definition
         .PER2_FABRIC_PRDATA                      ( FIC_2_APB_M_PRDATA ),
@@ -659,7 +668,7 @@ MSS_ADLIB_INST(
         .MMUART1_RXD_MGPIO26B_H2F_B              (  ),
         .MMUART1_SCK_MGPIO25B_H2F_A              (  ),
         .MMUART1_SCK_MGPIO25B_H2F_B              (  ),
-        .MMUART1_TXD_MGPIO24B_H2F_A              (  ),
+        .MMUART1_TXD_MGPIO24B_H2F_A              ( MMUART_1_TXD_M2F_net_0 ),
         .MMUART1_TXD_MGPIO24B_H2F_B              (  ),
         .MPLL_LOCK                               (  ),
         .PER2_FABRIC_PADDR                       ( FIC_2_APB_MASTER_0_PADDR ),
