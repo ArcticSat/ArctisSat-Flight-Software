@@ -1,3 +1,12 @@
+//-------------------------------------------------------------------------------------------------------------------------------------------------------------
+// File Description:
+//  Functions for Rocket Lab ST16
+//
+// History
+// 2026-08-06 Riley Sweeney
+// - Created
+//-------------------------------------------------------------------------------------------------------------------------------------------------------------
+
 #include "drivers/ST_16_driver.h"
 
 #include <FreeRTOS-Kernel/include/FreeRTOS.h>
@@ -10,7 +19,7 @@
 #define APP_START_RETRY_MS   100
 
 /* ------- Initialisation ------- */
-static void set_address(st_driver_t *drv, uint8_t supervisor_addr)
+void st_set_address(st_driver_t *drv, uint8_t supervisor_addr)
 {
     drv->st_supervisor_addr = supervisor_addr;
     drv->st_functional_addr = supervisor_addr + 1;
@@ -22,7 +31,7 @@ void st_init(st_driver_t *drv, rs485_port_t *port,
     drv->port        = port;
     drv->my_nsp_addr = my_addr;
     drv->last_sent   = false;
-    set_address(drv, supervisor_addr);
+    st_set_address(drv, supervisor_addr);
     nsp_slip_decoder_init(&drv->slip_dec);
 }
 
@@ -78,19 +87,20 @@ st_status_t st_wait_reply(st_driver_t *drv, nsp_message_t *reply, uint32_t timeo
 
 st_status_t st_find_address(st_driver_t *drv, uint32_t timeout_ms)
 {
-    static const uint8_t addresses[] = { ST_SUPERVISOR_ADDR_RX0_TX1, ST_SUPERVISOR_ADDR_RX1_TX0 };
+    /* 0x0E first: that is the address this harness answers on (see the header) */
+    static const uint8_t addresses[] = { ST_SUPERVISOR_ADDR_RX1_TX0, ST_SUPERVISOR_ADDR_RX0_TX1 };
     const uint8_t original = drv->st_supervisor_addr;
     st_status_t status = ST_ERR_TIMEOUT;
     nsp_message_t reply;
 
-    for (size_t i = 0; i < sizeof(addresses); i++) {
-        set_address(drv, addresses[i]);
+    for (size_t i = 0; i < (sizeof(addresses) / sizeof(addresses[0])); i++) {
+        st_set_address(drv, addresses[i]);
         st_ping(drv, drv->st_supervisor_addr);
         status = st_wait_reply(drv, &reply, timeout_ms);
         if (status == ST_OK)
             return ST_OK;
     }
-    set_address(drv, original);
+    st_set_address(drv, original);
     return status;
 }
 
@@ -138,6 +148,18 @@ void st_init_run(st_driver_t *drv, uint8_t dest, uint32_t address)
     data[2] = (address >> 16) & 0xFF;
     data[3] = (address >> 24) & 0xFF;
     st_send_command(drv, dest, ST_CMD_INIT, data, 4, true);
+}
+
+void st_peek(st_driver_t *drv, uint8_t dest, uint32_t address, uint8_t len)
+{
+    /* Short PEEK format (ICD Table 21): 32-bit LE address + 1-byte length. */
+    uint8_t data[5];
+    data[0] = address & 0xFF;
+    data[1] = (address >> 8) & 0xFF;
+    data[2] = (address >> 16) & 0xFF;
+    data[3] = (address >> 24) & 0xFF;
+    data[4] = len;
+    st_send_command(drv, dest, ST_CMD_PEEK, data, 5, true);
 }
 
 void st_go(st_driver_t *drv, uint8_t go_code)
@@ -202,6 +224,13 @@ void st_combination(st_driver_t *drv, uint8_t go_code, uint32_t bitmap)
     data[3] = (bitmap >> 16) & 0xFF;
     st_send_command(drv, drv->st_supervisor_addr, ST_CMD_COMBINATION, data, 4, true);
     /* Note: reply may be multiple messages; use reply callback to collect */
+}
+
+void st_image(st_driver_t *drv, uint8_t dest, const uint8_t *data, uint16_t len)
+{
+    /* IMAGE is accepted by the functional processor in Application state only
+       (ICD 6.5.16); byte 0 of the data field is the subcommand of Table 118. */
+    st_send_command(drv, dest, ST_CMD_IMAGE, data, len, true);
 }
 
 void st_read_time(st_driver_t *drv)

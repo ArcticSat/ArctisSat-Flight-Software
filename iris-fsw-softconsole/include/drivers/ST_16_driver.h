@@ -6,19 +6,42 @@
 #include "protocol/nsp_slip.h"
 #include "protocol/rs485.h"
 
-/* Section and table numbers refer to the Rocket Lab ST-16RT2 ICD:
-   https://www.rocketlab.co.nz/assets/Uploads/ST-16RT2-ICD.pdf */
+/* ------ Default addresses (can be changed at runtime through st_driver_t) ------ */
+/*
+ * Supervisor NSP addresses (ICD 6.3.4, Table 9). The address selects which
+ * ports a command is received on and which port the reply leaves on:
+ *
+ *   0x08 : commands in on RS485-1, replies out on RS485-1  (half duplex)
+ *   0x0A : commands in on RS485-0, replies out on RS485-0  (half duplex)
+ *   0x0C : commands in on RS485-0, replies out on RS485-1  (full duplex)
+ *   0x0E : commands in on RS485-1, replies out on RS485-0  (full duplex)
+ *
+ * Bench measurement (22 Dec): the tracker answers on 0x0E and keeps answering
+ * there for the rest of the session, so commands go in on tracker RS485-1 and
+ * replies come out on tracker RS485-0 - i.e. this harness has our TX wired to
+ * tracker RS485-1 and our RX wired to tracker RS485-0. 0x0E is therefore the
+ * first address probed (see st_find_address() in ST_16_driver.c) and the
+ * fallback used when probing is disabled; the remaining three are Table 9
+ * fallbacks for a differently wired harness. st16_test.c still runs its own
+ * sweep over all four so the bench log shows which of them answer.
+ *
+ * The functional processor address is always supervisor + 1 (Table 10):
+ * 0x08 -> 0x09, 0x0A -> 0x0B, 0x0C -> 0x0D, 0x0E -> 0x0F.
+ */
 
-/* ------ Addresses ------ */
-#define ST_HOST_ADDR_DEFAULT          0x11   /* Conventional flight computer address, section 7.3 */
+#define ST_SUPERVISOR_ADDR_RX1_TX1    0x08   /* Commands and replies on RS485-1 (half duplex) */
+#define ST_SUPERVISOR_ADDR_RX0_TX0    0x0A   /* Commands and replies on RS485-0 (half duplex) */
+#define ST_SUPERVISOR_ADDR_RX0_TX1    0x0C   /* Commands on RS485-0, replies on RS485-1 (full duplex) */
+#define ST_SUPERVISOR_ADDR_RX1_TX0    0x0E   /* Commands on RS485-1, replies on RS485-0 (full duplex) */
 
-/* The supervisor address also selects which RS485 pairs are used (Table 23).
-   These are the full-duplex ones; 0x08 and 0x0A are half duplex. */
-#define ST_SUPERVISOR_ADDR_RX0_TX1    0x0C   /* Commands on RS485-0, replies on RS485-1 */
-#define ST_SUPERVISOR_ADDR_RX1_TX0    0x0E   /* Commands on RS485-1, replies on RS485-0 */
+#define ST_SUPERVISOR_ADDR_DEFAULT    ST_SUPERVISOR_ADDR_RX1_TX0
+#define ST_FUNCTIONAL_ADDR_DEFAULT    0x0F   /* Derived from supervisor, Table 10 */
 
-/* Supervisor application program, started from the bootloader (section 8.6) */
-#define ST_SUPERVISOR_APP_ADDR        0x00002000
+/* Address of the supervisor program: the INIT payload that leaves the bootloader
+   (ICD Tables 12/17). st16_test.c sends the same value as ST16_TEST_INIT_IDLE_ADDR,
+   so the two must stay in step. Only st_start_application() uses it; the test does
+   its own INIT. */
+#define ST_SUPERVISOR_APP_ADDR        0x00002000UL
 
 /* ------ Command codes (Table 29) ------ */
 typedef enum {
@@ -77,6 +100,10 @@ typedef struct {
 void st_init(st_driver_t *drv, rs485_port_t *port,
              uint8_t my_addr, uint8_t supervisor_addr);
 
+/* Point the driver at another supervisor address, e.g. the one that answered a
+   ping sweep. The functional processor address follows it (supervisor + 1). */
+void st_set_address(st_driver_t *drv, uint8_t supervisor_addr);
+
 /* Wait for the reply to the last command. On ST_OK and ST_ERR_NACK, reply holds
    the message, and reply->data is valid until the next call to the driver.
    READ RESULT and COMBINATION can send several messages: call this again until
@@ -108,6 +135,13 @@ void st_ping(st_driver_t *drv, uint8_t dest);
 void st_init_reboot(st_driver_t *drv, uint8_t dest);
 void st_init_run(st_driver_t *drv, uint8_t dest, uint32_t address);
 
+/* PEEK – short form (ICD Table 21/23): 4-byte LE address + 1-byte length
+   (length 0 = 256 bytes). Reply carries the 4-byte address followed by the
+   data. The supervisor accepts any length/alignment; the functional processor
+   only accepts 1 byte (any address), 2 bytes (even address) and 4N bytes
+   (32-bit aligned address). */
+void st_peek(st_driver_t *drv, uint8_t dest, uint32_t address, uint8_t len);
+
 /* GO – transition states (GO code byte) */
 void st_go(st_driver_t *drv, uint8_t go_code);
 
@@ -124,6 +158,12 @@ void st_write_edac(st_driver_t *drv, uint16_t edac_addr, const uint8_t *data, ui
 
 /* COMBINATION (one-shot GO + result) */
 void st_combination(st_driver_t *drv, uint8_t go_code, uint32_t bitmap);
+
+/* IMAGE (ICD 6.5.16) – functional processor only, Application state only.
+   The first byte of the data field selects the subcommand (Table 118:
+   0 draw rectangle, 1 rectangular poke, 2 draw ellipse, 3 blank image
+   buffer, 4 sequenced poke); the reply echoes the subcommand. */
+void st_image(st_driver_t *drv, uint8_t dest, const uint8_t *data, uint16_t len);
 
 /* READ TIME / WRITE TIME */
 void st_read_time(st_driver_t *drv);

@@ -297,17 +297,22 @@ int printf(const char *fmt, ...)
 {
     // Based on stuff in this thread:https://electronics.stackexchange.com/questions/206113/how-do-i-use-the-printf-function-on-stm32
     char str[256];
-
     va_list argp;
+    int len;
+
     va_start(argp, fmt);
-
-    vsnprintf(str, 255, fmt, argp);
-    printToTerminal(str);
-
-    return 0;
-
+    len = vsnprintf(str, sizeof(str), fmt, argp);
     va_end(argp);
-    return (strlen(str) > 255 ? 255 : strlen(str));
+
+    if (len > 0) {
+        printToTerminal(str);
+    }
+
+    if (len < 0) {
+        return 0;
+    }
+
+    return (len >= (int)sizeof(str)) ? ((int)sizeof(str) - 1) : len;
 }
 
 int is_csp_up()

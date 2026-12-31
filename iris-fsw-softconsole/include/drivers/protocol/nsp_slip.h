@@ -25,10 +25,10 @@ typedef struct {
     uint16_t data_len;          /* Length of data in bytes */
 } nsp_message_t;
 
-/* NSP control byte bit definitions (ICD Table 26) */
-#define NSP_CTRL_PF             (1 << 7)   /* Poll/Final */
-#define NSP_CTRL_B              (1 << 6)   /* Copied from command to reply */
-#define NSP_CTRL_ACK            (1 << 5)   /* Acknowledge (reply) */
+/* NSP control byte bit definitions (ICD 6.3.5, Table 11) */
+#define NSP_CTRL_PF             (1 << 7)   /* "Poll/Final" bit */
+#define NSP_CTRL_B              (1 << 6)   /* "B" bit, copied unchanged from command to reply */
+#define NSP_CTRL_ACK            (1 << 5)   /* "ACK" bit: set in replies = command executed */
 #define NSP_CTRL_CMD_MASK       0x1F        /* Command code bits */
 
 /* ----- SLIP decoder state (use one instance per UART) ----- */
